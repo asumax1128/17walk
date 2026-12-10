@@ -66,6 +66,8 @@
 | `src/ai.js` | CPU（手牌探索・危険度・賭け金） |
 | `src/tiles.js` | 牌の絵（SVG） |
 | `src/net.js` | オンライン対戦（Firebase） |
+| `src/sound.js` | BGM・効果音・読み上げ |
+| `src/dice.js` | 3Dサイコロ |
 | `src/ui.js` | 画面・演出・タイマー |
 | `src/style.css` | 見た目 |
 | `src/config.js` | Firebase 設定 |
@@ -84,3 +86,10 @@ node tests/sim.js strong,mid 10    # CPU同士で10試合
 | 弱 | 蟹江 タモツ | テンパイ形を適当に選ぶ（満貫に届くかは気にしない） | 適当 |
 | 中 | 鳴海 剛三 | 全ての待ちで満貫以上になる手を優先 | 現物・筋で安全そうな牌 |
 | 強 | 白洲 冥 | 待ちの枚数×打点が最大の手。捨て牌候補に当たり牌を残さない | 現物・筋・壁から待ちを読む |
+
+## サウンド・フォント
+
+- BGM・効果音は音源ファイルを使わず、WebAudio でその場で合成している（`src/sound.js`）。タイトル／対局中／緊迫（リーチ中・最終打・残り時間わずか）で曲調が変わる。
+- ナレーションと台詞は端末の音声合成（Web Speech API）で読み上げる。声の質は端末・ブラウザによって違う。設定画面でオフにできる。
+- 画面上部の ♪ ボタンで全体をミュートできる。
+- 台詞はアンチック体（かな＝明朝／漢字＝ゴシック）。かなは Zen Old Mincho（SIL Open Font License 1.1）をかなだけに絞って `src/fonts/` に同梱し、ビルド時に埋め込む。ほかに Google Fonts の Kaisei Tokumin・Zen Kaku Gothic New・Yuji Boku・Dela Gothic One を使用。

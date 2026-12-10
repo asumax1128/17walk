@@ -10,7 +10,7 @@ const LS = {
   set(k, v) { try { localStorage.setItem('seventeen_' + k, JSON.stringify(v)); } catch (e) { /* noop */ } },
   del(k) { try { localStorage.removeItem('seventeen_' + k); } catch (e) { /* noop */ } },
 };
-const DEF_SET = { name: 'あなた', name2: 'もう一人', initMoney: 1000000, maxRounds: 10, handTime: 300, discardTime: 60, maxProposals: 3, assist: true };
+const DEF_SET = { name: 'あなた', name2: 'もう一人', initMoney: 1000000, maxRounds: 10, handTime: 300, discardTime: 60, maxProposals: 3, assist: true, bgm: true, se: true, voice: true, vol: 0.8, mute: false };
 let SET = Object.assign({}, DEF_SET, LS.get('settings', {}));
 
 const CHARS = {
@@ -55,9 +55,9 @@ const tilesRow = (types, cls = '') => `<div class="tiles">${types.map(t => tile(
 
 const Narr = {
   q: [], busy: false,
-  push(html, cls = '', ms = 1400, burst = false) {
+  push(html, cls = '', ms = 1400, burst = false, who = 'narr') {
     if (this.q.length > 3) this.q.shift();
-    this.q.push({ html, cls, ms, burst });
+    this.q.push({ html, cls, ms, burst, who });
     if (!this.busy) this.next();
   },
   next() {
@@ -67,6 +67,7 @@ const Narr = {
     this.busy = true;
     box.className = it.burst ? 'burst' : '';
     box.innerHTML = `<div class="n ${it.cls}">${it.html}</div>`;
+    if (it.who) Voice.speak(it.html, it.who);
     setTimeout(() => { const n = box.firstChild; if (n) n.classList.add('out'); setTimeout(() => this.next(), 260); }, it.ms);
   },
   clear() { this.q = []; },
@@ -75,6 +76,7 @@ const Narr = {
 const ZAWA_WORDS = ['ざわ……', 'ざわ……', 'ざわっ', 'ざわ……ざわ……', 'ざわ……'];
 const Zawa = {
   spawn(n = 6, big = false) {
+    Sound.sfx.zawa(n);
     const box = $('#zawa');
     if (!box) return;
     for (let i = 0; i < n; i++) setTimeout(() => {
@@ -91,6 +93,7 @@ const Zawa = {
     }, i * 170 + Math.random() * 120);
   },
   sfx(text) {
+    Sound.sfx.boom();
     const d = document.createElement('div');
     d.className = 'sfx'; d.textContent = text;
     d.style.left = (8 + Math.random() * 40) + '%';
@@ -100,6 +103,7 @@ const Zawa = {
     setTimeout(() => d.remove(), 1200);
   },
   warp() {
+    Sound.sfx.warp();
     document.body.classList.remove('warp'); void document.body.offsetWidth;
     document.body.classList.add('warp');
     setTimeout(() => document.body.classList.remove('warp'), 2300);
@@ -125,7 +129,7 @@ function toast(msg) {
 function say(p, key) { // CPUのセリフ
   if (!G || G.mode !== 'cpu' || p === G.me) return;
   const C = CHARS[G.level];
-  if (C && C[key]) Narr.push(`<div style="font-size:13px;letter-spacing:.1em">${esc(C.name)}</div>「${esc(C[key])}」`, '', 2100);
+  if (C && C[key]) Narr.push(`<div style="font-size:13px;letter-spacing:.1em"><small>${esc(C.name)}</small></div>「${esc(C[key])}」`, '', 2300, false, G.level);
 }
 
 // ---------- セッション ----------
@@ -218,24 +222,29 @@ function onEvents(ev) {
         Narr.push(`第${S.round}局<small>${S.carryRound ? '持ち越しの……死闘っ……！' : '地獄の17歩……開幕っ……！'}</small>`, 'big', 1600);
         break;
       case 'offer': {
+        Sound.sfx.coins();
         toast(`${nameOf(e.p)}：${fmt(e.amount)} ペリカ……！`);
         if (e.amount >= betRange(S).max * 0.3) Zawa.spawn(5);
         break;
       }
       case 'betfix':
+        Sound.sfx.boom(.7);
         Narr.push(`賭け金……\n${fmt(e.amount)} ペリカっ……！\nこの一局に……金が懸かるっ……！`, '', 1900);
         Zawa.spawn(6);
         break;
-      case 'dora': toast(`ドラ表示牌……${tileName(tType(e.ind))}っ……！`); break;
+      case 'dora': Sound.sfx.swish(); toast(`ドラ表示牌……${tileName(tType(e.ind))}っ……！`); break;
       case 'handset': if (e.auto && isLocal(e.p)) toast('時間切れっ……！　手牌は……自動で埋められた……'); break;
       case 'playstart':
+        Sound.sfx.gong(.6);
         Narr.push('踏むか……踏ませるか……\n地獄の17歩……開始っ……！', 'vert', 1800);
         Zawa.spawn(5);
         break;
       case 'riichi':
+        Sound.sfx.stinger();
         Narr.push(`リーチっ……！<small>${esc(nameOf(e.p))}</small>`, 'big', 1300); Zawa.spawn(7, true); say(e.p, 'riichi');
         break;
       case 'discard': {
+        Sound.sfx.slap();
         if (e.auto && isLocal(e.p)) toast('時間切れっ……！　自動で……切らされたっ……！');
         // 相手が打牌した＝こちらの直前の打牌は通った
         const me = 1 - e.p;
@@ -249,11 +258,11 @@ function onEvents(ev) {
         }
         break;
       }
-      case 'miss': if (priv(e.p)) { Narr.push('見逃し……っ！\nフリテンっ……！　もう……アガれないっ……！', '', 1900); Zawa.spawn(4); } break;
-      case 'selffuriten': if (priv(e.p)) { Narr.push('自ら……当たり牌をっ……！\nフリテンっ……！', '', 1900); Zawa.spawn(4); } break;
+      case 'miss': if (priv(e.p)) { Sound.sfx.lose(); Narr.push('見逃し……っ！\nフリテンっ……！　もう……アガれないっ……！', '', 1900); Zawa.spawn(4); } break;
+      case 'selffuriten': if (priv(e.p)) { Sound.sfx.lose(); Narr.push('自ら……当たり牌をっ……！\nフリテンっ……！', '', 1900); Zawa.spawn(4); } break;
       case 'final': Zawa.spawn(6, true); break;
       case 'ron': {
-        Zawa.sfx('ドンッ');
+        Zawa.sfx('ドンッ'); Sound.sfx.ron();
         Narr.push(`ロンっ……！！<small>${esc(nameOf(e.p))}${e.houtei ? '　河底撈魚っ……！' : ''}</small>`, 'big', 1500, true);
         const loser = 1 - e.p;
         if (G.mode === 'hot' || loser === G.me) {
@@ -264,10 +273,13 @@ function onEvents(ev) {
         say(e.p, 'ron'); say(loser, 'hit');
         break;
       }
-      case 'draw': Narr.push('17打……！\n誰も……踏まなかったっ……！\n賭け金は……卓に残るっ……！', '', 2000); Zawa.spawn(4); break;
-      case 'loanshark': Narr.push('破産……っ！\nだが……そこに……\n悪魔が囁くっ……！', 'vert', 2100); Zawa.spawn(8, true); break;
-      case 'loan': Narr.push(`借りた……っ！\n${fmt(e.amount)} ペリカ……\n悪魔の金っ……！`, '', 1800); break;
-      case 'over': Zawa.sfx('ドンッ'); Narr.push('決着っ……！', 'big', 1600, true); if (G.mode === 'online') LS.del('room'); break;
+      case 'draw': Sound.sfx.gong(.8); Narr.push('17打……！\n誰も……踏まなかったっ……！\n賭け金は……卓に残るっ……！', '', 2000); Zawa.spawn(4); break;
+      case 'loanshark':
+        Sound.sfx.lose(); Narr.push('破産……っ！\nだが……そこに……\n悪魔が囁くっ……！', 'vert', 2100); Zawa.spawn(8, true);
+        Narr.push('「ククク……破産か……いい顔だ……金なら……貸してやるぜ……」', '', 2600, false, 'shark');
+        break;
+      case 'loan': Sound.sfx.coins(); Narr.push(`借りた……っ！\n${fmt(e.amount)} ペリカ……\n悪魔の金っ……！`, '', 1800); break;
+      case 'over': Zawa.sfx('ドンッ'); Sound.sfx.gong(1); Narr.push('決着っ……！', 'big', 1600, true); if (G.mode === 'online') LS.del('room'); break;
     }
   }
 }
@@ -360,6 +372,8 @@ function tick() {
     const bar = $('#timebar');
     if (bar) bar.style.width = Math.max(0, left / sp.secs * 100) + '%';
   }
+  const sec = Math.ceil(left);
+  if (!sp.hidden && sec <= 10 && sec > 0 && G.timer.lastTick !== sec) { G.timer.lastTick = sec; if (sec <= 5) Sound.sfx.heart(.7); else Sound.sfx.tick(); }
   if (left <= 0 && !G.timer.fired) { G.timer.fired = true; sp.fire(); }
 }
 setInterval(tick, 250);
@@ -372,6 +386,15 @@ const timerHTML = () => {
 // ============================================================
 //  画面
 // ============================================================
+function bgmMode() {
+  if (screen !== 'game' || !G || !G.S) return 'title';
+  const S = G.S;
+  if (G.mode === 'practice') return 'calm';
+  if (S.phase === 'over') return 'title';
+  if (S.phase === 'loan' || S.phase === 'result') return 'none';
+  return tension() >= 2 ? 'tense' : 'calm';
+}
+setInterval(() => Sound.setMode(bgmMode()), 1000);
 function render() {
   let h = '';
   switch (screen) {
@@ -382,6 +405,7 @@ function render() {
     case 'game': h = G.mode === 'practice' ? vPractice() : vGame(); break;
   }
   $('#app').innerHTML = h;
+  Sound.setMode(bgmMode());
   tick();
 }
 
@@ -399,7 +423,7 @@ function vTitle() {
     </div>
     <button class="btn" data-act="hot">同じ端末で2人対戦<small>手番ごとに画面を隠す</small></button>
     <button class="btn" data-act="practice">手牌作り練習<small>1人で13枚を組む</small></button>
-    <div class="row"><button class="btn small" data-act="go" data-to="rules">ルール</button><button class="btn small" data-act="go" data-to="settings">設定</button></div>
+    <div class="row"><button class="btn small" data-act="mute">${SET.mute ? "🔇 音なし" : "♪ 音あり"}</button><button class="btn small" data-act="go" data-to="rules">ルール</button><button class="btn small" data-act="go" data-to="settings">設定</button></div>
   </div>`;
 }
 
@@ -421,6 +445,14 @@ function vSettings() {
     <label>打牌の持ち時間</label>${sel('discardTime', [[30, '30秒'], [60, '60秒（既定）'], [0, '無制限']])}
     <label>賭け金の提示回数の上限（1人あたり）</label>${sel('maxProposals', [[1, '1回'], [2, '2回'], [3, '3回（既定）'], [5, '5回']])}
     <label>アシスト表示（待ち・点数・フリテン警告）</label>${sel('assist', [['true', 'あり'], ['false', 'なし（上級者向け）']])}
+  </div>
+  <div class="panel form">
+    <div class="cap">サウンド</div>
+    <label>BGM</label>${sel('bgm', [['true', 'あり'], ['false', 'なし']])}
+    <label>効果音</label>${sel('se', [['true', 'あり'], ['false', 'なし']])}
+    <label>ナレーション・台詞の読み上げ（端末の音声合成）</label>${sel('voice', [['true', 'あり'], ['false', 'なし']])}
+    ${Voice.has ? '' : '<div class="muted">このブラウザは読み上げに対応していない</div>'}
+    <label>音量</label>${sel('vol', [[0.4, '小'], [0.8, '中'], [1, '大']])}
   </div>
   <div class="panel form">
     <div class="cap">Firebase<small>${fbOk ? '設定済み' : '未設定'}</small></div>
@@ -514,7 +546,7 @@ function plate(p, v) {
 function vHud(v) {
   const S = G.S, mr = S.cfg.maxRounds;
   const label = { cpu: `CPU・${CHARS[G.level] ? CHARS[G.level].lvl : ''}`, hot: '2人対戦', online: 'オンライン' }[G.mode] || '';
-  return `<div class="hud"><button class="q" data-act="quit" title="中断">✕</button>
+  return `<div class="hud"><button class="q" data-act="quit" title="中断">✕</button><button class="q" data-act="mute" title="音">${SET.mute ? "🔇" : "♪"}</button>
     <span>第${S.round}局${mr ? ' / ' + mr : ''}</span><span class="muted">${label}</span>
     <span class="pot">${S.base ? '賭け金 ' + fmt(S.base) : '賭け金 交渉中'}</span></div>
     <div class="row" style="margin-top:8px;flex-wrap:nowrap">${plate(1 - v, v)}${plate(v, v)}</div>`;
@@ -797,7 +829,7 @@ function vResult(v) {
   const w = R.winner, l = R.loser;
   const flipped = G.ui.ura[S.round];
   if (!flipped && !G.ui.uraTimer) {
-    G.ui.uraTimer = setTimeout(() => { G.ui.ura[S.round] = true; G.ui.uraTimer = null; if (screen === 'game') render(); }, 1900);
+    G.ui.uraTimer = setTimeout(() => { G.ui.ura[S.round] = true; G.ui.uraTimer = null; Sound.sfx.swish(); setTimeout(() => Sound.sfx.coins(), 500); if (screen === 'game') render(); }, 1900);
   }
   const E = flipped ? R.eval : R.evalNoUra;
   const yakuRows = E.yaku.map(y => `<tr><td>${esc(y[0])}</td><td>${typeof y[1] === 'number' ? y[1] + '翻' : y[1]}</td></tr>`).join('');
@@ -885,6 +917,7 @@ function pracTimeUp() {
 //  操作
 // ============================================================
 const ACT = {
+  mute() { SET.mute = !SET.mute; LS.set('settings', SET); Sound.apply(); if (SET.mute) Voice.stop(); render(); },
   go(el) { lobby.err = ''; screen = el.dataset.to; render(); },
   totitle() { leaveGame(); screen = 'title'; render(); },
   cpu(el) { startLocal('cpu', el.dataset.lv); },
@@ -1006,6 +1039,9 @@ function startOnline(code, role) {
 }
 
 // ---------- イベント ----------
+// 最初の操作で音を解禁（ブラウザの自動再生制限）
+document.addEventListener('pointerdown', () => { Sound.unlock(); Voice.unlock(); }, true);
+document.addEventListener('keydown', () => { Sound.unlock(); }, true);
 // サイコロ：長押しで振る → 離して投げる
 let shaking = null;
 document.addEventListener('pointerdown', e => {
@@ -1021,6 +1057,8 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
   const f = ACT[el.dataset.act];
+  const a = el.dataset.act;
+  if (a === 'seltile' || a === 'pick') Sound.sfx.select(); else if (a !== 'throw' && a !== 'dora') Sound.sfx.click();
   if (f) { e.preventDefault(); f(el); }
 });
 document.addEventListener('input', e => {
@@ -1033,10 +1071,12 @@ document.addEventListener('change', e => {
   if (el.dataset.set) {
     const k = el.dataset.set;
     let v = el.value;
-    if (k === 'assist') v = v === 'true';
+    if (typeof DEF_SET[k] === 'boolean') v = v === 'true';
     else if (typeof DEF_SET[k] === 'number') v = +v;
     else v = String(v).trim().slice(0, 12) || DEF_SET[k];
     SET[k] = v; LS.set('settings', SET);
+    Sound.apply();
+    if (k === 'voice' && v) Voice.speak('ククク……聞こえるか……', 'narr');
   }
   if (el.hasAttribute('data-fb')) {
     const txt = el.value.trim();

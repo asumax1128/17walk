@@ -26,21 +26,7 @@ const DieFX = (() => {
   const rotTF = s => `rotateZ(${s.rz.toFixed(1)}deg) rotateX(${s.rx.toFixed(1)}deg) rotateY(${s.ry.toFixed(1)}deg)`;
 
   // ---------- 音（WebAudio でカラカラ鳴らす） ----------
-  let ac = null;
-  function clack(vol, pitch = 1) {
-    try {
-      ac = ac || new (window.AudioContext || window.webkitAudioContext)();
-      if (ac.state === 'suspended') ac.resume();
-      const len = 0.045;
-      const buf = ac.createBuffer(1, Math.floor(ac.sampleRate * len), ac.sampleRate);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 7);
-      const src = ac.createBufferSource(); src.buffer = buf;
-      const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = (1800 + Math.random() * 1600) * pitch; f.Q.value = 4;
-      const g = ac.createGain(); g.gain.value = Math.min(0.55, vol);
-      src.connect(f).connect(g).connect(ac.destination); src.start();
-    } catch (e) { /* 音なしで続行 */ }
-  }
+  const clack = (vol, pitch) => Sound.clack(vol, pitch);
 
   // ---------- 物理シミュレーション ----------
   // area: {x0,y0,w,h}（その中を転がる）、2個のサイコロを同時に投げる
@@ -127,12 +113,12 @@ const DieFX = (() => {
     let ei = 0;
     const t0 = performance.now();
     function frame(now) {
-      const t = (now - t0) / 1000;
+      const t = Math.max(0, (now - t0) / 1000);
       let alive = true;
       for (const s of sims) s.ds.forEach((d, i) => {
         const el = document.getElementById(s.ids[i]);
         if (!el) { alive = false; return; }
-        const f = d.frames[Math.min(d.frames.length - 1, Math.floor(t / dt))];
+        const f = d.frames[Math.max(0, Math.min(d.frames.length - 1, Math.floor(t / dt)))];
         el.style.transform = posTF(f);
         el.firstElementChild.style.cssText = `transform:translate(${(f.h * .25).toFixed(1)}px,${(f.h * .5).toFixed(1)}px) scale(${(1 + f.h * .006).toFixed(3)});opacity:${Math.max(.25, .55 - f.h * .003).toFixed(2)}`;
         el.lastElementChild.style.transform = rotTF(f);
