@@ -16,18 +16,27 @@ let SET = Object.assign({}, DEF_SET, LS.get('settings', {}));
 const CHARS = {
   weak: {
     name: '蟹江 タモツ', mark: '蟹', title: '借金まみれの小心者', lvl: '弱',
-    riichi: 'り、リーチだっ……！た、頼む……！', ron: 'や、やった……！ロンだ、ロンだよな！？', hit: 'う、うそだろ……俺の金が……',
-    start: 'お、お手柔らかに頼むよ……へへ……',
+    start: 'へ、へへ……お手柔らかに頼むよ……な？　な……？',
+    riichi: 'り、リーチっ……！　頼む……出てくれっ……出てくれぇっ……！',
+    ron: 'ロ、ロンっ……！　やった……やったぞっ……！　これで……借金がっ……！',
+    hit: 'そ、そんな……嘘だっ……！　俺の金が……俺の金がぁっ……！',
+    pass: 'と、通った……？　へ、へへ……心臓に悪いっ……！',
   },
   mid: {
     name: '鳴海 剛三', mark: '剛', title: '場末の雀ゴロ', lvl: '中',
-    riichi: 'リーチ。さあ……踏んでみろよ', ron: 'ロンだ。悪く思うなよ', hit: 'チッ……読み違えたか',
-    start: '素人さんか。授業料は高くつくぜ',
+    start: 'ククク……素人さんか……授業料は……高くつくぜ……',
+    riichi: 'リーチ……！　さあ……踏めよ……踏んでみろよっ……！',
+    ron: 'ロンっ……！　ククク……甘いんだよ……その一打がっ……！',
+    hit: 'バ、バカなっ……！　その待ちは……ありえねえっ……！',
+    pass: 'チッ……かわしやがった……',
   },
   strong: {
     name: '白洲 冥', mark: '冥', title: '地下卓の主', lvl: '強',
-    riichi: '……リーチ', ron: 'ロン。――地雷は最初から、そこに埋まっていた', hit: '……ほう。面白い',
-    start: '17の歩みのどこかに、死がある。……始めようか',
+    start: '17の歩みのどこかに……死は埋まっている……。さあ……始めようか……',
+    riichi: '……リーチ。……君の河は……実に正直だ……',
+    ron: 'ロン……。地雷は最初から……そこに埋まっていた……',
+    hit: '……ほう。……面白い。実に……面白い……',
+    pass: '……読み通りだ。君は……その牌を選ぶ……',
   },
 };
 const SHARK = { name: '蛭間 ゲンジ', mark: '蛭', title: '金貸し' };
@@ -62,6 +71,51 @@ const Narr = {
   },
   clear() { this.q = []; },
 };
+const ZAWA_WORDS = ['ざわ……', 'ざわ……', 'ざわっ', 'ざわ……ざわ……', 'ざわ……'];
+const Zawa = {
+  spawn(n = 6, big = false) {
+    const box = $('#zawa');
+    if (!box) return;
+    for (let i = 0; i < n; i++) setTimeout(() => {
+      if (box.childElementCount > 24) return;
+      const z = document.createElement('span');
+      z.className = 'zw' + (Math.random() < .55 ? ' v' : '');
+      z.textContent = ZAWA_WORDS[Math.floor(Math.random() * ZAWA_WORDS.length)];
+      z.style.left = (2 + Math.random() * 82) + '%';
+      z.style.top = (4 + Math.random() * 80) + '%';
+      z.style.fontSize = (big ? 30 : 20) + Math.random() * (big ? 26 : 16) + 'px';
+      z.style.setProperty('--r', (Math.random() * 36 - 18).toFixed(0) + 'deg');
+      box.appendChild(z);
+      setTimeout(() => z.remove(), 2500);
+    }, i * 170 + Math.random() * 120);
+  },
+  sfx(text) {
+    const d = document.createElement('div');
+    d.className = 'sfx'; d.textContent = text;
+    d.style.left = (8 + Math.random() * 40) + '%';
+    d.style.top = (10 + Math.random() * 25) + '%';
+    d.style.setProperty('--r', (Math.random() * 24 - 12).toFixed(0) + 'deg');
+    document.body.appendChild(d);
+    setTimeout(() => d.remove(), 1200);
+  },
+  warp() {
+    document.body.classList.remove('warp'); void document.body.offsetWidth;
+    document.body.classList.add('warp');
+    setTimeout(() => document.body.classList.remove('warp'), 2300);
+  },
+};
+// 緊張している場面では、ときどき勝手にざわつく
+function tension() {
+  if (!G || !G.S || screen !== 'game' || G.mode === 'practice' || G.replaying) return 0;
+  const S = G.S;
+  if (G.mode === 'hot' && coverNeeded()) return 0;
+  if ((S.phase === 'play' || S.phase === 'final') && (S.riichi[0] || S.riichi[1])) return S.phase === 'final' ? 3 : 2;
+  if (S.phase === 'build' && G.timer && G.timer.deadline - Date.now() < 30000) return 2;
+  if (S.phase === 'bet' && S.bet.offer != null && S.bet.offer >= betRange(S).max * 0.3) return 1;
+  return 0;
+}
+setInterval(() => { const t = tension(); if (t && Math.random() < 0.35 + t * 0.15) Zawa.spawn(t); }, 2200);
+
 function toast(msg) {
   const d = document.createElement('div');
   d.textContent = msg; $('#toast').appendChild(d);
@@ -70,7 +124,7 @@ function toast(msg) {
 function say(p, key) { // CPUのセリフ
   if (!G || G.mode !== 'cpu' || p === G.me) return;
   const C = CHARS[G.level];
-  if (C && C[key]) Narr.push(`<div style="font-size:13px;letter-spacing:.1em">${esc(C.name)}</div>「${esc(C[key])}」`, '', 1900);
+  if (C && C[key]) Narr.push(`<div style="font-size:13px;letter-spacing:.1em">${esc(C.name)}</div>「${esc(C[key])}」`, '', 2100);
 }
 
 // ---------- セッション ----------
@@ -160,26 +214,59 @@ function onEvents(ev) {
   for (const e of ev) {
     switch (e.k) {
       case 'round':
-        Narr.push(`第${S.round}局<small>${S.carryRound ? '―― 持ち越しの勝負 ――' : '―― 賭け金を決めろ ――'}</small>`, 'big', 1500);
+        Narr.push(`第${S.round}局<small>${S.carryRound ? '持ち越しの……死闘っ……！' : '地獄の17歩……開幕っ……！'}</small>`, 'big', 1600);
         break;
-      case 'offer': toast(`${nameOf(e.p)}：${fmt(e.amount)} ペリカを提示`); break;
-      case 'betfix': Narr.push(`賭け金――\n${fmt(e.amount)} ペリカ……！`, '', 1600); break;
-      case 'dora': toast(`ドラ表示牌：${tileName(tType(e.ind))}`); break;
-      case 'handset': if (e.auto && isLocal(e.p)) toast('時間切れ……手牌を自動で補った'); break;
-      case 'playstart': Narr.push('―― 一打目 ――\n踏むか、踏ませるか', 'vert', 1500); break;
-      case 'riichi': Narr.push(`リーチ<small>${esc(nameOf(e.p))}</small>`, 'big', 1200); say(e.p, 'riichi'); break;
-      case 'discard': if (e.auto && isLocal(e.p)) toast('時間切れ……自動で打牌'); break;
-      case 'miss': if (priv(e.p)) Narr.push('当たり牌を見逃した……\nフリテン', '', 1700); break;
-      case 'selffuriten': if (priv(e.p)) Narr.push('自ら当たり牌を切った……\nフリテン', '', 1700); break;
-      case 'final': break;
-      case 'ron':
-        Narr.push(`ロン<small>${esc(nameOf(e.p))}${e.houtei ? '　河底撈魚' : ''}</small>`, 'big', 1500, true);
-        say(e.p, 'ron'); say(1 - e.p, 'hit');
+      case 'offer': {
+        toast(`${nameOf(e.p)}：${fmt(e.amount)} ペリカ……！`);
+        if (e.amount >= betRange(S).max * 0.3) Zawa.spawn(5);
         break;
-      case 'draw': Narr.push('流局……\n賭け金は卓に残る', '', 1700); break;
-      case 'loanshark': Narr.push('破産――\nだが、男が現れた……', 'vert', 1900); break;
-      case 'loan': Narr.push(`${esc(nameOf(e.p))} は\n${fmt(e.amount)} ペリカを借りた……`, '', 1600); break;
-      case 'over': Narr.push('決着――', 'big', 1500, true); if (G.mode === 'online') LS.del('room'); break;
+      }
+      case 'betfix':
+        Narr.push(`賭け金……\n${fmt(e.amount)} ペリカっ……！\nこの一局に……金が懸かるっ……！`, '', 1900);
+        Zawa.spawn(6);
+        break;
+      case 'dora': toast(`ドラ表示牌……${tileName(tType(e.ind))}っ……！`); break;
+      case 'handset': if (e.auto && isLocal(e.p)) toast('時間切れっ……！　手牌は……自動で埋められた……'); break;
+      case 'playstart':
+        Narr.push('踏むか……踏ませるか……\n地獄の17歩……開始っ……！', 'vert', 1800);
+        Zawa.spawn(5);
+        break;
+      case 'riichi':
+        Narr.push(`リーチっ……！<small>${esc(nameOf(e.p))}</small>`, 'big', 1300); Zawa.spawn(7, true); say(e.p, 'riichi');
+        break;
+      case 'discard': {
+        if (e.auto && isLocal(e.p)) toast('時間切れっ……！　自動で……切らされたっ……！');
+        // 相手が打牌した＝こちらの直前の打牌は通った
+        const me = 1 - e.p;
+        if (G.mode !== 'hot' && me === G.me && S.riichi[e.p] && S.discards[e.p].length >= 2 && S.discards[me].length) {
+          const mine = tType(S.discards[me][S.discards[me].length - 1]);
+          const before = S.discards[e.p].slice(0, -1).map(tType).concat(S.discards[me].slice(0, -1).map(tType));
+          if (!before.includes(mine)) {
+            Narr.push(['通った……っ！', '通ったっ……！\n生きてる……まだ……生きてるっ……！', 'セーフっ……！\n首の皮……一枚っ……！'][Math.floor(Math.random() * 3)], '', 1100);
+            if (Math.random() < 0.4) say(e.p, 'pass');
+          }
+        }
+        break;
+      }
+      case 'miss': if (priv(e.p)) { Narr.push('見逃し……っ！\nフリテンっ……！　もう……アガれないっ……！', '', 1900); Zawa.spawn(4); } break;
+      case 'selffuriten': if (priv(e.p)) { Narr.push('自ら……当たり牌をっ……！\nフリテンっ……！', '', 1900); Zawa.spawn(4); } break;
+      case 'final': Zawa.spawn(6, true); break;
+      case 'ron': {
+        Zawa.sfx('ドンッ');
+        Narr.push(`ロンっ……！！<small>${esc(nameOf(e.p))}${e.houtei ? '　河底撈魚っ……！' : ''}</small>`, 'big', 1500, true);
+        const loser = 1 - e.p;
+        if (G.mode === 'hot' || loser === G.me) {
+          setTimeout(() => Zawa.warp(), 700);
+          Narr.push('ぐにゃあ……\n刺さった……っ！\n地雷を……踏んだっ……！', 'vert', 2000);
+        } else Narr.push('当たったっ……！\n奴が……地雷を踏んだっ……！', '', 1700);
+        Zawa.spawn(10, true);
+        say(e.p, 'ron'); say(loser, 'hit');
+        break;
+      }
+      case 'draw': Narr.push('17打……！\n誰も……踏まなかったっ……！\n賭け金は……卓に残るっ……！', '', 2000); Zawa.spawn(4); break;
+      case 'loanshark': Narr.push('破産……っ！\nだが……そこに……\n悪魔が囁くっ……！', 'vert', 2100); Zawa.spawn(8, true); break;
+      case 'loan': Narr.push(`借りた……っ！\n${fmt(e.amount)} ペリカ……\n悪魔の金っ……！`, '', 1800); break;
+      case 'over': Zawa.sfx('ドンッ'); Narr.push('決着っ……！', 'big', 1600, true); if (G.mode === 'online') LS.del('room'); break;
     }
   }
 }
@@ -301,7 +388,7 @@ function vTitle() {
   const room = LS.get('room', null);
   return `<div class="title-wrap">
     <div class="logo"><span class="n">17</span><span class="k">歩</span><span class="sub">地雷ゲーム</span></div>
-    <div class="tagline"><span class="narration">テンパイから始まる、ロンだけの麻雀。<br>十七の歩みの先に、地雷は埋まっている――</span></div>
+    <div class="tagline"><span class="narration">テンパイから始まる……<br>ロンだけの麻雀っ……！<br>十七の歩みの先に……<br>地雷は……埋まっているっ……！</span></div>
   </div>
   <div class="menu">
     ${room ? `<button class="btn red" data-act="resume">対局に復帰する<small>ルーム ${esc(room.code)}</small></button>` : ''}
@@ -456,14 +543,14 @@ function vOnlineWait() {
   return `<div class="hud"><button class="q" data-act="quit">✕</button><span>オンライン対戦</span></div>
   <div class="panel center slash"><div class="speed"></div>
     <div class="muted">ルームコード</div><div class="code">${esc(G.code || '')}</div>
-    <p class="narration">相手にこのコードを伝えろ。<br>……卓に着く者を待っている。</p>
+    <p class="narration">相手に……このコードを伝えろっ……！<br>……卓に着く者を……待っている……</p>
   </div>`;
 }
 
 function vCover() {
   const v = viewer();
   return `<div class="cover"><div class="emb big me">${esc(nameOf(v).charAt(0))}</div>
-    <div class="narration" style="font-size:18px">${esc(nameOf(v))} の番だ。<br>相手は画面から目を逸らせ――</div>
+    <div class="narration" style="font-size:18px">${esc(nameOf(v))} の番だ……！<br>相手は……画面から目を逸らせっ……！</div>
     <button class="btn black huge" data-act="uncover">見る</button></div>`;
 }
 
@@ -478,18 +565,18 @@ function vBet(v) {
       <div class="quick">${[['min', '最低'], ['-10000', '−1万'], ['+10000', '+1万'], ['+100000', '+10万'], ['half', '½'], ['dbl', '×2'], ['max', '全額']].map(([op, l]) => `<button class="btn small" data-act="betq" data-op="${op}">${l}</button>`).join('')}</div>
       <div class="muted">範囲：${fmt(min)} 〜 ${fmt(max)} ペリカ</div>`;
     if (B.offer == null) {
-      ctl = `<p class="narration">${esc(nameOf(a))}、賭け金を提示しろ。</p>${input}
+      ctl = `<p class="narration">${esc(nameOf(a))}……賭け金を……提示しろっ……！</p>${input}
         <button class="btn black block" data-act="betoffer">この額を提示する（残り${B.left[a]}回）</button>`;
     } else {
-      ctl = `<p class="narration">${esc(nameOf(B.by))} の提示――</p><div class="amount">${fmt(B.offer)} ペリカ</div>
+      ctl = `<p class="narration">${esc(nameOf(B.by))} の提示……っ！</p><div class="amount">${fmt(B.offer)} ペリカ</div>
         <button class="btn red block" data-act="betaccept">承諾する</button>
         ${B.left[a] > 0 ? `<hr style="border:none;border-top:2px dashed #111"><div class="muted">または対案を出す</div>${input}
-        <button class="btn block" data-act="betoffer">対案を出す（残り${B.left[a]}回）</button>` : '<div class="warn">対案を出す権利はもう無い……承諾するしかない。</div>'}`;
+        <button class="btn block" data-act="betoffer">対案を出す（残り${B.left[a]}回）</button>` : '<div class="warn">対案の権利は……もう無いっ……！　呑むしかないっ……！</div>'}`;
     }
   } else {
-    ctl = `<p class="narration">${esc(nameOf(a))} が考えている……</p>${B.offer != null ? `<div class="amount">${fmt(B.offer)} ペリカ</div><div class="muted">あなたの提示に返答待ち</div>` : ''}`;
+    ctl = `<p class="narration">${esc(nameOf(a))} が……考えている……<span class="zawa-in">ざわ……</span></p>${B.offer != null ? `<div class="amount">${fmt(B.offer)} ペリカ</div><div class="muted">あなたの提示に返答待ち</div>` : ''}`;
   }
-  return `<div class="panel"><div class="cap">賭け金の交渉<small>満貫1回分＝この額</small></div>
+  return `<div class="panel"><div class="cap">賭け金の交渉っ……！<small>満貫1回分＝この額</small></div>
     ${log ? `<div class="betlog">${log}</div>` : ''}${ctl}
     <div class="muted" style="margin-top:10px">支払い：満貫×1／跳満×1.5／倍満×2／三倍満×3／役満×4／ダブル役満×8</div></div>`;
 }
@@ -505,15 +592,15 @@ function vDice(v) {
   let ctl = '';
   if (rolled) {
     if (S.first === v && isLocal(v)) {
-      ctl = `<div class="cap" style="margin-top:14px">ドラ表示牌をめくれ<small>両隣のヤマから1か所</small></div>
+      ctl = `<div class="cap" style="margin-top:14px">ドラ表示牌を……めくれっ……！<small>両隣のヤマから1か所</small></div>
         ${[2, 3].map(w => `<div class="muted">${w === 2 ? '左' : '右'}のヤマ</div><div class="wallrow">${[...Array(17).keys()].map(s => `<button class="stack" data-act="dora" data-w="${w}" data-s="${s}" aria-label="${w === 2 ? '左' : '右'}${s + 1}">${back()}${back()}</button>`).join('')}</div>`).join('')}
         <div class="muted">上の牌がドラ表示牌、その下が裏ドラ表示牌になる。</div>`;
-    } else ctl = `<p class="narration">${esc(nameOf(S.first))} がドラ表示牌を選んでいる……</p>`;
+    } else ctl = `<p class="narration">${esc(nameOf(S.first))} がドラ表示牌を……選んでいる……</p>`;
   }
   return `<div class="panel center"><div class="cap">先攻・後攻</div>
     ${S.carryRound ? `<div class="info">前局は流局。賭け金 <b>${fmt(S.base / 2)}</b> に同額を積み、この局は <b>${fmt(S.base)}</b> ペリカの勝負。</div>` : ''}
     <div class="dice">${dice}</div>
-    ${rolled ? `<div class="narration">先攻――${esc(nameOf(S.first))}</div>` : '<div class="muted">サイコロを振っている……</div>'}
+    ${rolled ? `<div class="narration">先攻……${esc(nameOf(S.first))}っ……！</div>` : '<div class="muted">サイコロを振っている……</div>'}
     <div style="text-align:left">${ctl}</div></div>`;
 }
 
@@ -549,10 +636,10 @@ function anaHTML(ids, wallIds, opts = {}) {
 function vBuild(v) {
   const S = G.S;
   if (S.hands[v]) {
-    return `<div class="panel"><div class="cap">手牌確定</div>${doraHTML()}
+    return `<div class="panel"><div class="cap">手牌……確定っ……！</div>${doraHTML()}
       <div class="zone"><h4>あなたの手牌</h4>${tilesRow(S.hands[v].map(tType))}</div>
       ${SET.assist ? anaHTML(S.hands[v], S.walls[v]) : ''}
-      <p class="narration">${esc(nameOf(1 - v))} が手牌を組んでいる……</p></div>`;
+      <p class="narration">${esc(nameOf(1 - v))} が……手牌を組んでいる……<span class="zawa-in">ざわ……</span></p></div>`;
   }
   return buildPanel(v, 'build');
 }
@@ -564,7 +651,7 @@ function buildPanel(v, mode) {
   const handHTML = sel.length ? sortIds(sel).map(id => tile(tType(id), { id, act: 'seltile', cls: 'click' })).join('') : '<span class="muted">ヤマから13枚をタップ</span>';
   const assist = mode === 'practice' ? (SET.assist || G.ui.prac.judged) : SET.assist;
   return `<div class="panel">
-    <div class="row between"><div class="cap" style="margin:0">手牌を作れ<small>34枚から13枚</small></div>${timerHTML()}</div>
+    <div class="row between"><div class="cap" style="margin:0">手牌を作れっ……！<small>34枚から13枚</small></div>${timerHTML()}</div>
     <div class="timebar"><i id="timebar" style="width:100%"></i></div>
     <div style="margin-top:8px">${doraHTML()}</div>
     <div class="zone"><h4>あなたのヤマ（34枚）</h4>${wallHTML}</div>
@@ -609,8 +696,8 @@ function vPlay(v) {
   } else if (S.furiten[v]) waitInfo = '<span class="badge on">フリテン</span>';
   let msg = '';
   if (S.turn === v && chk.hit && !chk.ok && SET.assist) {
-    if (chk.reason === 'cheap') msg = `<div class="warn">当たり牌……だが <b>${fmtScore(chk.eval)}</b>。満貫に届かずロンできない。見逃せば<b>フリテン</b>。</div>`;
-    else if (chk.reason === 'furiten') msg = `<div class="warn">当たり牌――だがフリテンだ。</div>`;
+    if (chk.reason === 'cheap') msg = `<div class="warn">当たり牌っ……！　だが……<b>${fmtScore(chk.eval)}</b>……満貫に届かないっ……！　見逃せば<b>フリテン</b>っ……！</div>`;
+    else if (chk.reason === 'furiten') msg = `<div class="warn">当たり牌っ……！　だが……フリテンっ……！　アガれないっ……！</div>`;
     else if (chk.reason === 'noyaku') msg = `<div class="warn">当たり牌だが役が無い。見逃せば<b>フリテン</b>。</div>`;
   }
   let bar = '';
@@ -618,17 +705,43 @@ function vPlay(v) {
     if (chk.ok) bar += `<button class="btn red huge" data-act="ron">ロン</button>`;
     if (S.phase === 'final') bar += `<button class="btn" data-act="pass">${chk.ok ? '見送る' : '流局へ'}</button>`;
     else if (G.ui.pick != null) bar += `<button class="btn black" data-act="discard">${tile(tType(G.ui.pick), { cls: 'xs' })} を切る</button>`;
-    else bar += `<span class="muted">切る牌をタップ（もう一度タップで打牌）</span>`;
-  } else bar += `<span class="narration" style="font-size:14px">${esc(nameOf(S.turn))} の番……</span>`;
-  const finalNote = S.phase === 'final' ? `<div class="info">最後の一打。${esc(nameOf(S.turn))} がロンしなければ流局。ロンすれば<b>河底撈魚</b>がつく。</div>` : '';
+    else bar += `<span class="muted">切る牌を選べ（もう一度タップで打牌）</span>`;
+  } else bar += `<span class="narration" style="font-size:14px">${esc(nameOf(S.turn))} の番……<span class="zawa-in">ざわ……</span></span>`;
+  const mono = monologue(S, v, chk);
+  const finalNote = S.phase === 'final' ? `<div class="info">最後の一打っ……！　${esc(nameOf(S.turn))} がロンしなければ流局……！　ロンすれば<b>河底撈魚</b>っ……！</div>` : '';
   return `
     <div class="zone"><h4>${esc(nameOf(o))} の捨て牌（${S.discards[o].length}/17）</h4><div class="river">${riverHTML(o)}</div></div>
     <div class="mid">${doraHTML()}<span class="spacer"></span><span class="turnflag">${S.turn === v ? 'あなたの番' : '相手の番'}</span></div>
     <div class="zone"><h4>${esc(nameOf(v))} の捨て牌（${S.discards[v].length}/17）</h4><div class="river">${riverHTML(v)}</div></div>
     <div class="zone"><h4>手牌</h4>${tilesRow(S.hands[v].map(tType))}<div class="row" style="margin-top:4px">${waitInfo}</div></div>
     <div class="zone"><h4>捨て牌候補（残り${pool.length}枚／あと${17 - S.discards[v].length}打）</h4><div class="tiles gap">${poolHTML}</div></div>
-    ${msg}${finalNote}
+    ${mono}${msg}${finalNote}
     <div class="actionbar">${bar}<span class="spacer"></span>${S.turn === v ? timerHTML() : ''}</div>`;
+}
+
+const MONO = {
+  danger: ['落ち着け……っ！　現物だ……現物を切れば……死にはしないっ……！', 'どれだ……どれが地雷だっ……！？', '考えろ……考えろっ……！　奴の河に……答えはあるっ……！',
+    'この一打に……全てが懸かっているっ……！', '震えるな……指……震えるなっ……！', '筋か……壁か……それとも……っ！', '通せ……通してくれっ……！'],
+  free: ['奴はリーチしていない……！　つまり……ノーテンっ……！　何を切っても……通るっ……！', 'ククク……奴に牙は無い……！　安心して……切れるっ……！'],
+  furiten: ['くっ……フリテン……！　もう……アガれないっ……！　耐えろ……耐えるんだっ……！', 'アガリは消えた……っ！　あとは……生き延びるだけっ……！'],
+  ron: ['来たっ……！　当たり牌っ……！　これを……待っていたっ……！', 'あった……っ！　地雷は……奴の手の中にっ……！'],
+  cheap: ['当たり牌……なのに……満貫に届かないっ……！　くそっ……！'],
+  wait: ['頼む……出せ……出せっ……！　その牌を……出せっ……！', '待つ……ただ……待つっ……！', '奴の指が……止まった……？'],
+  calm: ['……奴の番だ……。', '……静かだ……嵐の前の……静けさっ……！'],
+};
+function monologue(S, v, chk) {
+  if (!S.hands[v]) return '';
+  const o = 1 - v, n = S.discards[0].length + S.discards[1].length;
+  const pick = arr => arr[(n * 7 + S.round * 3) % arr.length];
+  let key, danger = false;
+  if (S.turn === v) {
+    if (chk.ok) key = 'ron';
+    else if (chk.hit && chk.reason === 'cheap') key = 'cheap';
+    else if (S.discards[o].length > 0 && !S.riichi[o]) key = 'free';
+    else if (S.furiten[v] && S.waits[v].length) key = 'furiten';
+    else { key = 'danger'; danger = true; }
+  } else key = S.riichi[v] && !S.furiten[v] ? 'wait' : 'calm';
+  return `<div class="mono${danger ? ' danger' : ''}">${pick(MONO[key])}</div>`;
 }
 
 function vResult(v) {
@@ -636,8 +749,8 @@ function vResult(v) {
   const handOf = p => S.hands[p].map(tType);
   const nextBtn = `<button class="btn black block" data-act="next">次へ</button>`;
   if (R.type === 'draw') {
-    return `<div class="panel"><div class="cap">流局</div>
-      <p class="narration">17打――誰も地雷を踏まなかった。<br>賭け金 ${fmt(R.base)} ペリカは卓に残る。</p>
+    return `<div class="panel"><div class="cap">流局っ……！</div>
+      <p class="narration">17打……！　誰も……地雷を踏まなかったっ……！<br>賭け金 ${fmt(R.base)} ペリカは……卓に残るっ……！</p>
       <div class="info">次の局は同額を積んで <b>${fmt(R.base * 2)}</b> ペリカの勝負。</div>
       ${[0, 1].map(p => `<div class="zone"><h4>${esc(nameOf(p))} の手牌${S.waits[p].length ? '（待ち：' + S.waits[p].map(tileName).join('・') + '）' : '（ノーテン）'}</h4>${tilesRow(handOf(p))}</div>`).join('')}
       ${doraHTML(true)}</div>${nextBtn}`;
@@ -651,20 +764,20 @@ function vResult(v) {
   const yakuRows = E.yaku.map(y => `<tr><td>${esc(y[0])}</td><td>${typeof y[1] === 'number' ? y[1] + '翻' : y[1]}</td></tr>`).join('');
   const total = E.yakuman ? E.name : `${E.han}翻${E.fu ? ' ' + E.fu + '符' : ''}　${E.name || ''}`;
   const notes = R.notes.map(n => {
-    if (n.k === 'repay') return `<div class="info">${esc(nameOf(n.p))} は借金 ${fmt(n.debt)} ペリカを返済した。</div>`;
-    if (n.k === 'bankrupt') return `<div class="warn"><b>${esc(nameOf(n.p))} 破産</b>――持ち金が尽きた。</div>`;
-    if (n.k === 'loanlost') return `<div class="warn">${esc(nameOf(n.p))} は借金を返せなかった……</div>`;
+    if (n.k === 'repay') return `<div class="info">${esc(nameOf(n.p))} は借金 ${fmt(n.debt)} ペリカを……返したっ……！　生還っ……！</div>`;
+    if (n.k === 'bankrupt') return `<div class="warn"><b>${esc(nameOf(n.p))}……破産っ……！</b>　持ち金が……尽きたっ……！</div>`;
+    if (n.k === 'loanlost') return `<div class="warn">${esc(nameOf(n.p))} は……借金を返せなかった……っ！</div>`;
     return '';
   }).join('');
   return `<div class="panel slash"><div class="speed"></div>
-    <div class="row between"><div class="bigname">ロン</div><div class="narration">${esc(nameOf(w))} ← ${esc(nameOf(l))}</div></div>
+    <div class="row between"><div class="bigname">ロンっ……！！</div><div class="narration">${esc(nameOf(w))} ← ${esc(nameOf(l))}</div></div>
     <div class="zone"><h4>${esc(nameOf(w))} の手牌</h4><div class="tiles">${handOf(w).map(t => tile(t)).join('')}<span class="wingap"></span>${tile(tType(R.tile), { cls: 'win' })}</div></div>
     ${doraHTML(!!flipped)}
-    ${flipped ? '' : '<p class="narration">裏ドラ……めくるぞ――</p>'}
+    ${flipped ? '' : '<p class="narration">裏ドラ……めくるっ……！<span class="zawa-in">ざわ……ざわ……</span></p>'}
     <table class="yaku">${yakuRows}</table>
     <div class="row between" style="margin-top:8px"><div class="pay">${total}</div><div class="pay">×${E.mult}</div></div>
     ${flipped ? `<div class="panel tight" style="margin:10px 0 0"><div class="pay">${esc(nameOf(l))} → ${esc(nameOf(w))}</div>
-      <div>${fmt(R.base)} × ${R.eval.mult} = <b>${fmt(R.due)}</b> ペリカ${R.pay < R.due ? `<br><span class="red">持ち金が足りない――全額 ${fmt(R.pay)} ペリカを支払う</span>` : ''}</div></div>${notes}` : ''}
+      <div>${fmt(R.base)} × ${R.eval.mult} = <b>${fmt(R.due)}</b> ペリカ${R.pay < R.due ? `<br><span class="red">足りないっ……！　持ち金……全額 ${fmt(R.pay)} ペリカっ……！</span>` : ''}</div></div>${notes}` : ''}
     <div class="zone"><h4>${esc(nameOf(l))} の手牌${S.waits[l].length ? '（待ち：' + S.waits[l].map(tileName).join('・') + '）' : '（ノーテン）'}</h4>${tilesRow(handOf(l))}</div>
   </div>${flipped ? nextBtn : ''}`;
 }
@@ -676,22 +789,25 @@ function vLoan(v) {
   return `<div class="panel slash center"><div class="speed"></div>
     <div class="emb big" style="margin:0 auto">${SHARK.mark}</div>
     <div class="nm" style="font-family:var(--heavy);font-size:20px;margin-top:6px">${SHARK.name}<small class="muted">　${SHARK.title}</small></div>
-    <div class="bubble" style="margin:14px auto;max-width:480px;text-align:left">「……${esc(nameOf(p))}、破産か。いい顔してるじゃねえか。<br>
-      <b>${fmt(amt)}</b> ペリカ、貸してやる。利息は2割――<b>${fmt(debt)}</b> で返してもらう。<br>
-      チャンスは一局だけだ。勝てば返して終わり。負けたら……分かってるな？」</div>
-    ${mine ? `<div class="row" style="justify-content:center"><button class="btn red" data-act="loan" data-a="1">借りる</button><button class="btn" data-act="loan" data-a="0">断る</button></div>`
-      : `<p class="narration">${esc(nameOf(p))} の返答を待っている……</p>`}
+    <div class="bubble" style="margin:14px auto;max-width:480px;text-align:left">「ククク……破産か……${esc(nameOf(p))}……いい顔だ……。<br>
+      金がない……だが……まだ卓には座っていたい……そうだろう……？<br>
+      <b>${fmt(amt)}</b> ペリカ……貸してやる……。利息は2割……<b>${fmt(debt)}</b> で返してもらう……。<br>
+      チャンスは……一局だけだ……。勝てば返して終わり……。負けたら……ククク……分かってるな……？」</div>
+    ${mine ? `<div class="row" style="justify-content:center"><button class="btn red" data-act="loan" data-a="1">借りるっ……！</button><button class="btn" data-act="loan" data-a="0">断る</button></div>`
+      : `<p class="narration">${esc(nameOf(p))} の返答を……待っている……<span class="zawa-in">ざわ……</span></p>`}
   </div>`;
 }
 
 function vOver(v) {
   const S = G.S;
-  const reason = { rounds: '規定の局数が終わった。', bankrupt: '破産――勝負は決した。', loanlost: '借金を返せず、卓を去った。' }[S.overReason] || '';
+  const reason = { rounds: '規定の局数……終了っ……！', bankrupt: '破産……っ！　勝負は……決したっ……！', loanlost: '借金を返せず……卓を去った……っ！' }[S.overReason] || '';
   const wn = S.winner === -1 ? '引き分け' : esc(nameOf(S.winner)) + ' の勝ち';
+  const meP = G.mode === 'hot' ? -2 : G.me;
+  const verdict = S.winner === -1 || meP === -2 ? '' : `<div class="verdict">${S.winner === meP ? '圧倒的……勝利っ……！' : '敗北っ……！　圧倒的……敗北っ……！'}</div>`;
   const hist = S.history.map(h => `<tr><td>第${h.round}局</td><td>${fmt(h.base)}</td><td>${h.type === 'draw' ? '流局' : esc(nameOf(h.winner)) + '：' + esc(h.name)}</td><td>${h.pay ? fmt(h.pay) : ''}</td></tr>`).join('');
   return `<div class="panel slash center"><div class="speed"></div>
-    <div class="cap">決着</div><p class="narration">${reason}</p>
-    <div class="bigname">${wn}</div>
+    <div class="cap">決着っ……！</div><p class="narration">${reason}</p>
+    <div class="bigname">${wn}</div>${verdict}
     <div class="row" style="justify-content:center;margin-top:10px">${[0, 1].map(p => `<div class="plate">${emb(p)}<div><div class="nm">${esc(nameOf(p))}</div><div class="money">${fmt(S.players[p].money)}<small> ペリカ</small></div></div></div>`).join('')}</div>
   </div>
   <div class="panel"><div class="cap" style="font-size:17px">対局の記録</div><table class="hist"><tr><th>局</th><th>賭け金</th><th>結果</th><th>支払い</th></tr>${hist}</table></div>
@@ -883,4 +999,4 @@ document.addEventListener('change', e => {
 render();
 
 // デバッグ用（ブラウザのコンソールから状態を覗ける）
-window.__seventeen = { get G() { return G; }, pickHand, chooseDiscard, ronCheck, tType, render };
+window.__seventeen = { get G() { return G; }, pickHand, chooseDiscard, ronCheck, tType, render, Zawa, Narr };
