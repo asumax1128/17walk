@@ -1,0 +1,886 @@
+// ============================================================
+//  ui.js — 画面・演出・CPU進行・タイマー
+// ============================================================
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = n => Math.round(n).toLocaleString('ja-JP');
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem('seventeen_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('seventeen_' + k, JSON.stringify(v)); } catch (e) { /* noop */ } },
+  del(k) { try { localStorage.removeItem('seventeen_' + k); } catch (e) { /* noop */ } },
+};
+const DEF_SET = { name: 'あなた', name2: 'もう一人', initMoney: 1000000, maxRounds: 10, handTime: 300, discardTime: 60, maxProposals: 3, assist: true };
+let SET = Object.assign({}, DEF_SET, LS.get('settings', {}));
+
+const CHARS = {
+  weak: {
+    name: '蟹江 タモツ', mark: '蟹', title: '借金まみれの小心者', lvl: '弱',
+    riichi: 'り、リーチだっ……！た、頼む……！', ron: 'や、やった……！ロンだ、ロンだよな！？', hit: 'う、うそだろ……俺の金が……',
+    start: 'お、お手柔らかに頼むよ……へへ……',
+  },
+  mid: {
+    name: '鳴海 剛三', mark: '剛', title: '場末の雀ゴロ', lvl: '中',
+    riichi: 'リーチ。さあ……踏んでみろよ', ron: 'ロンだ。悪く思うなよ', hit: 'チッ……読み違えたか',
+    start: '素人さんか。授業料は高くつくぜ',
+  },
+  strong: {
+    name: '白洲 冥', mark: '冥', title: '地下卓の主', lvl: '強',
+    riichi: '……リーチ', ron: 'ロン。――地雷は最初から、そこに埋まっていた', hit: '……ほう。面白い',
+    start: '17の歩みのどこかに、死がある。……始めようか',
+  },
+};
+const SHARK = { name: '蛭間 ゲンジ', mark: '蛭', title: '金貸し' };
+const DIE = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+
+let screen = 'title';
+let G = null;                 // 対局セッション
+let lobby = { err: '', busy: false, code: '' };
+
+// ---------- 小物 ----------
+function tile(t, o = {}) {
+  return `<div class="tile ${o.cls || ''}"${o.act ? ` data-act="${o.act}"` : ''}${o.id != null ? ` data-id="${o.id}"` : ''} title="${tileName(t)}">${TILE_SVG[t]}${o.mark ? `<span class="mk ${o.markCls || ''}">${o.mark}</span>` : ''}</div>`;
+}
+const back = (cls = '') => `<div class="tile back ${cls}"></div>`;
+const tilesRow = (types, cls = '') => `<div class="tiles">${types.map(t => tile(t, { cls })).join('')}</div>`;
+
+const Narr = {
+  q: [], busy: false,
+  push(html, cls = '', ms = 1400, burst = false) {
+    if (this.q.length > 3) this.q.shift();
+    this.q.push({ html, cls, ms, burst });
+    if (!this.busy) this.next();
+  },
+  next() {
+    const box = $('#narr');
+    const it = this.q.shift();
+    if (!it) { this.busy = false; box.innerHTML = ''; box.className = ''; return; }
+    this.busy = true;
+    box.className = it.burst ? 'burst' : '';
+    box.innerHTML = `<div class="n ${it.cls}">${it.html}</div>`;
+    setTimeout(() => { const n = box.firstChild; if (n) n.classList.add('out'); setTimeout(() => this.next(), 260); }, it.ms);
+  },
+  clear() { this.q = []; },
+};
+function toast(msg) {
+  const d = document.createElement('div');
+  d.textContent = msg; $('#toast').appendChild(d);
+  setTimeout(() => d.remove(), 2400);
+}
+function say(p, key) { // CPUのセリフ
+  if (!G || G.mode !== 'cpu' || p === G.me) return;
+  const C = CHARS[G.level];
+  if (C && C[key]) Narr.push(`<div style="font-size:13px;letter-spacing:.1em">${esc(C.name)}</div>「${esc(C[key])}」`, '', 1900);
+}
+
+// ---------- セッション ----------
+function freshUI() { return { sel: [], pick: null, coverDone: null, dice: {}, ura: {}, betAmt: null, lastViewer: 0, prac: null }; }
+function cfgFromSettings(seed, names) {
+  return {
+    seed, names, initMoney: +SET.initMoney, maxRounds: +SET.maxRounds, handTime: +SET.handTime,
+    discardTime: +SET.discardTime, maxProposals: +SET.maxProposals,
+  };
+}
+const newSeed = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+function startLocal(mode, level) {
+  Narr.clear();
+  const names = mode === 'cpu' ? [SET.name, CHARS[level].name] : [SET.name, SET.name2];
+  G = { mode, level, me: 0, S: newMatch(cfgFromSettings(newSeed(), names)), ui: freshUI(), timer: null, cpuKey: null };
+  screen = 'game';
+  render();
+  onEvents([{ k: 'round', round: 1 }]);
+  if (mode === 'cpu') setTimeout(() => say(1, 'start'), 1700);
+  scheduleCpu();
+}
+
+function startPractice() {
+  Narr.clear();
+  const seed = newSeed();
+  const S = newMatch(cfgFromSettings(seed, [SET.name, '-']));
+  const rng = makeRng(seed + ':prac');
+  const w = 2 + Math.floor(rng() * 2), s = Math.floor(rng() * 17);
+  S.dora = { wall: w, stack: s, ind: S.walls[w][s * 2], ura: S.walls[w][s * 2 + 1] };
+  S.phase = 'build';
+  G = { mode: 'practice', me: 0, S, ui: freshUI(), timer: null };
+  G.ui.prac = { judged: false, cpu: null, key: seed };
+  screen = 'game';
+  render();
+}
+
+function viewer() {
+  if (G.mode !== 'hot') return G.me;
+  const S = G.S;
+  switch (S.phase) {
+    case 'bet': case 'dice': case 'play': case 'final': case 'loan': return actorOf(S);
+    case 'build': return S.hands[0] ? 1 : 0;
+    default: return G.ui.lastViewer || 0;
+  }
+}
+const isLocal = p => G.mode === 'hot' || G.mode === 'practice' || p === G.me;
+function coverKey() {
+  if (G.mode !== 'hot') return null;
+  const S = G.S, v = viewer();
+  if (S.phase === 'build') return `b${S.round}-${v}`;
+  if (S.phase === 'play' || S.phase === 'final') return `p${S.round}-${S.discards[0].length + S.discards[1].length}-${S.phase}`;
+  return null;
+}
+function coverNeeded() { const k = coverKey(); return k && G.ui.coverDone !== k; }
+
+// ---------- アクション送信 ----------
+function send(a) {
+  if (!G || !G.S) return;
+  a.r = G.S.round;
+  if (G.mode === 'online') {
+    const k = JSON.stringify(a);
+    if (G.sent === k) return;
+    G.sent = k;
+    Net.push(a);
+    return;
+  }
+  commit(a, false);
+}
+function commit(a, replay) {
+  const ev = applyAction(G.S, a);
+  if (!ev) return false;
+  for (const e of ev) {
+    if (e.k === 'round') { G.ui.sel = []; G.ui.pick = null; G.ui.betAmt = null; }
+    if (e.k === 'handset' && isLocal(e.p)) G.ui.sel = [];
+    if (e.k === 'discard' || e.k === 'offer') { G.ui.pick = null; G.ui.betAmt = null; }
+  }
+  if (!replay) { onEvents(ev); render(); scheduleCpu(); }
+  return true;
+}
+
+function nameOf(p) { return G.S.players[p].name; }
+function onEvents(ev) {
+  if (!G || !G.S) return;
+  const S = G.S;
+  const priv = p => G.mode !== 'hot' && p === G.me;  // 自分だけが知ってよい情報
+  for (const e of ev) {
+    switch (e.k) {
+      case 'round':
+        Narr.push(`第${S.round}局<small>${S.carryRound ? '―― 持ち越しの勝負 ――' : '―― 賭け金を決めろ ――'}</small>`, 'big', 1500);
+        break;
+      case 'offer': toast(`${nameOf(e.p)}：${fmt(e.amount)} ペリカを提示`); break;
+      case 'betfix': Narr.push(`賭け金――\n${fmt(e.amount)} ペリカ……！`, '', 1600); break;
+      case 'dora': toast(`ドラ表示牌：${tileName(tType(e.ind))}`); break;
+      case 'handset': if (e.auto && isLocal(e.p)) toast('時間切れ……手牌を自動で補った'); break;
+      case 'playstart': Narr.push('―― 一打目 ――\n踏むか、踏ませるか', 'vert', 1500); break;
+      case 'riichi': Narr.push(`リーチ<small>${esc(nameOf(e.p))}</small>`, 'big', 1200); say(e.p, 'riichi'); break;
+      case 'discard': if (e.auto && isLocal(e.p)) toast('時間切れ……自動で打牌'); break;
+      case 'miss': if (priv(e.p)) Narr.push('当たり牌を見逃した……\nフリテン', '', 1700); break;
+      case 'selffuriten': if (priv(e.p)) Narr.push('自ら当たり牌を切った……\nフリテン', '', 1700); break;
+      case 'final': break;
+      case 'ron':
+        Narr.push(`ロン<small>${esc(nameOf(e.p))}${e.houtei ? '　河底撈魚' : ''}</small>`, 'big', 1500, true);
+        say(e.p, 'ron'); say(1 - e.p, 'hit');
+        break;
+      case 'draw': Narr.push('流局……\n賭け金は卓に残る', '', 1700); break;
+      case 'loanshark': Narr.push('破産――\nだが、男が現れた……', 'vert', 1900); break;
+      case 'loan': Narr.push(`${esc(nameOf(e.p))} は\n${fmt(e.amount)} ペリカを借りた……`, '', 1600); break;
+      case 'over': Narr.push('決着――', 'big', 1500, true); if (G.mode === 'online') LS.del('room'); break;
+    }
+  }
+}
+
+// ---------- CPU ----------
+function stateKey(S) {
+  return [S.round, S.phase, S.bet ? S.bet.log.length : '', S.hands.map(h => h ? 1 : 0).join(''), S.discards[0].length, S.discards[1].length].join('|');
+}
+function scheduleCpu() {
+  if (!G || G.mode !== 'cpu') return;
+  const S = G.S, c = 1 - G.me;
+  let delay;
+  switch (S.phase) {
+    case 'bet': if (actorOf(S) !== c) return; delay = 1000; break;
+    case 'dice': if (S.first !== c) return; delay = 2700; break;
+    case 'build': if (S.hands[c]) return; delay = 500; break;
+    case 'play': case 'final': if (S.turn !== c) return; delay = 700 + Math.random() * 800; break;
+    case 'loan': if (S.loanP !== c) return; delay = 2200; break;
+    default: return;
+  }
+  const key = stateKey(S);
+  if (G.cpuKey === key) return;
+  G.cpuKey = key;
+  const g = G;
+  setTimeout(() => { if (G === g && stateKey(G.S) === key) cpuAct(c); }, delay);
+}
+function cpuAct(c) {
+  const S = G.S, lv = G.level;
+  switch (S.phase) {
+    case 'bet': send(cpuBetAction(S, c, lv)); break;
+    case 'dice': send({ t: 'dora', p: c, wall: 2 + Math.floor(Math.random() * 2), stack: Math.floor(Math.random() * 17) }); break;
+    case 'build': send({ t: 'hand', p: c, ids: pickHand(lv, S.walls[c], tType(S.dora.ind)) }); break;
+    case 'play':
+      if (ronCheck(S, c).ok) send({ t: 'ron', p: c });
+      else send({ t: 'discard', p: c, n: S.discards[c].length, id: chooseDiscard(S, c, lv) });
+      break;
+    case 'final': send(ronCheck(S, c).ok ? { t: 'ron', p: c } : { t: 'pass', p: c }); break;
+    case 'loan': send({ t: 'loan', p: c, accept: true }); break;
+  }
+}
+
+// ---------- 自動操作（時間切れ） ----------
+function autoBuild(p) {
+  const S = G.S;
+  if (S.phase !== 'build' || S.hands[p]) return;
+  const sel = (isLocal(p) && viewer() === p) ? G.ui.sel : [];
+  send({ t: 'hand', p, ids: autoFillHand(S, p, sel), auto: true });
+}
+function autoPlay(p) {
+  const S = G.S;
+  if (S.turn !== p) return;
+  if (ronCheck(S, p).ok) return send({ t: 'ron', p });
+  if (S.phase === 'final') return send({ t: 'pass', p });
+  if (S.phase === 'play') send({ t: 'discard', p, n: S.discards[p].length, id: chooseDiscard(S, p, 'auto'), auto: true });
+}
+
+// ---------- タイマー ----------
+function timerSpec() {
+  if (!G || screen !== 'game' || !G.S || G.replaying) return null;
+  const S = G.S;
+  if (G.mode === 'practice') {
+    if (S.cfg.handTime > 0 && !G.ui.prac.judged) return { key: 'prac' + G.ui.prac.key, secs: S.cfg.handTime, fire: pracTimeUp };
+    return null;
+  }
+  if (coverNeeded()) return null;
+  const v = viewer();
+  if (S.phase === 'build' && !S.hands[v] && isLocal(v) && S.cfg.handTime > 0)
+    return { key: `b${S.round}-${v}`, secs: S.cfg.handTime, fire: () => autoBuild(v) };
+  if ((S.phase === 'play' || S.phase === 'final') && S.turn === v && isLocal(v) && S.cfg.discardTime > 0)
+    return { key: `d${S.round}-${S.discards[0].length + S.discards[1].length}-${S.phase}`, secs: S.cfg.discardTime, fire: () => autoPlay(v) };
+  if (G.mode === 'online') { // 相手が切断したときの代理操作
+    const o = 1 - G.me;
+    if (S.phase === 'build' && !S.hands[o] && S.cfg.handTime > 0)
+      return { key: `ob${S.round}`, secs: S.cfg.handTime + 20, fire: () => autoBuild(o), hidden: true };
+    if ((S.phase === 'play' || S.phase === 'final') && S.turn === o && S.cfg.discardTime > 0)
+      return { key: `od${S.round}-${S.discards[0].length + S.discards[1].length}-${S.phase}`, secs: S.cfg.discardTime + 15, fire: () => autoPlay(o), hidden: true };
+  }
+  return null;
+}
+const fmtTime = s => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+function tick() {
+  const sp = timerSpec();
+  if (!sp) { if (G) G.timer = null; return; }
+  if (!G.timer || G.timer.key !== sp.key) G.timer = { key: sp.key, deadline: Date.now() + sp.secs * 1000, fired: false, secs: sp.secs };
+  const left = (G.timer.deadline - Date.now()) / 1000;
+  const el = $('#timer');
+  if (el && !sp.hidden) {
+    el.textContent = '⏱ ' + fmtTime(left);
+    el.classList.toggle('warn', left <= 10);
+    const bar = $('#timebar');
+    if (bar) bar.style.width = Math.max(0, left / sp.secs * 100) + '%';
+  }
+  if (left <= 0 && !G.timer.fired) { G.timer.fired = true; sp.fire(); }
+}
+setInterval(tick, 250);
+const timerHTML = () => {
+  const sp = timerSpec();
+  if (!sp || sp.hidden) return '<span class="timer muted">⏱ 無制限</span>';
+  return '<span class="timer" id="timer"></span>';
+};
+
+// ============================================================
+//  画面
+// ============================================================
+function render() {
+  let h = '';
+  switch (screen) {
+    case 'title': h = vTitle(); break;
+    case 'settings': h = vSettings(); break;
+    case 'rules': h = vRules(); break;
+    case 'online': h = vOnline(); break;
+    case 'game': h = G.mode === 'practice' ? vPractice() : vGame(); break;
+  }
+  $('#app').innerHTML = h;
+  tick();
+}
+
+function vTitle() {
+  const room = LS.get('room', null);
+  return `<div class="title-wrap">
+    <div class="logo"><span class="n">17</span><span class="k">歩</span><span class="sub">地雷ゲーム</span></div>
+    <div class="tagline"><span class="narration">テンパイから始まる、ロンだけの麻雀。<br>十七の歩みの先に、地雷は埋まっている――</span></div>
+  </div>
+  <div class="menu">
+    ${room ? `<button class="btn red" data-act="resume">対局に復帰する<small>ルーム ${esc(room.code)}</small></button>` : ''}
+    <button class="btn black" data-act="go" data-to="online">オンライン対戦<small>ルームを作る・参加する</small></button>
+    <div class="panel tight"><div class="cap" style="font-size:17px">CPU対戦</div>
+      <div class="lvl">${['weak', 'mid', 'strong'].map(l => `<button class="btn" data-act="cpu" data-lv="${l}"><div class="emb" style="margin:0 auto 4px">${CHARS[l].mark}</div>${CHARS[l].lvl}<small style="display:block;font-size:11px;font-family:var(--serif)">${esc(CHARS[l].name)}</small></button>`).join('')}</div>
+    </div>
+    <button class="btn" data-act="hot">同じ端末で2人対戦<small>手番ごとに画面を隠す</small></button>
+    <button class="btn" data-act="practice">手牌作り練習<small>1人で13枚を組む</small></button>
+    <div class="row"><button class="btn small" data-act="go" data-to="rules">ルール</button><button class="btn small" data-act="go" data-to="settings">設定</button></div>
+  </div>`;
+}
+
+function vSettings() {
+  const sel = (k, opts) => `<select data-set="${k}">${opts.map(([v, l]) => `<option value="${v}"${String(SET[k]) === String(v) ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+  const fbRaw = localStorage.getItem('seventeen_fbcfg') || '';
+  const fbOk = Net.config();
+  return `<div class="hud"><button class="q" data-act="go" data-to="title">←</button><span>設定</span></div>
+  <div class="panel form">
+    <div class="cap">プレイヤー</div>
+    <label>あなたの名前</label><input data-set="name" value="${esc(SET.name)}" maxlength="12">
+    <label>2人対戦の相手の名前（同じ端末）</label><input data-set="name2" value="${esc(SET.name2)}" maxlength="12">
+  </div>
+  <div class="panel form">
+    <div class="cap">対局ルール<small>ルーム作成時・CPU戦に適用</small></div>
+    <label>初期の持ち金</label>${sel('initMoney', [[300000, '30万'], [500000, '50万'], [1000000, '100万（既定）'], [3000000, '300万'], [10000000, '1000万']])}
+    <label>局数の上限</label>${sel('maxRounds', [[3, '3局'], [5, '5局'], [10, '10局（既定）'], [20, '20局'], [0, '無制限（破産まで）']])}
+    <label>手牌作りの制限時間</label>${sel('handTime', [[180, '3分'], [300, '5分（既定）'], [600, '10分'], [0, '無制限']])}
+    <label>打牌の持ち時間</label>${sel('discardTime', [[30, '30秒'], [60, '60秒（既定）'], [0, '無制限']])}
+    <label>賭け金の提示回数の上限（1人あたり）</label>${sel('maxProposals', [[1, '1回'], [2, '2回'], [3, '3回（既定）'], [5, '5回']])}
+    <label>アシスト表示（待ち・点数・フリテン警告）</label>${sel('assist', [['true', 'あり'], ['false', 'なし（上級者向け）']])}
+  </div>
+  <div class="panel form">
+    <div class="cap">Firebase<small>${fbOk ? '設定済み' : '未設定'}</small></div>
+    <div class="muted">オンライン対戦用。index.html に埋め込むか、ここに firebaseConfig を貼り付ける（この端末だけに保存）。Realtime Database の databaseURL が必要。</div>
+    <textarea data-fb rows="7" placeholder='const firebaseConfig = { apiKey: "...", authDomain: "...", databaseURL: "...", projectId: "..." };'>${esc(fbRaw)}</textarea>
+  </div>`;
+}
+
+function vRules() {
+  return `<div class="hud"><button class="q" data-act="go" data-to="title">←</button><span>ルール</span></div>
+  <div class="panel rules">
+    <div class="cap">17歩（地雷ゲーム）</div>
+    <p class="narration">ツモは無い。相手の捨て牌でロンするだけ。<br>しかも満貫以上でなければアガれない――</p>
+    <h3>1局の流れ</h3>
+    <ul>
+      <li><b>賭け金の交渉</b>：交互に額を提示し、相手が承諾すれば決定。提示できる回数には上限がある。</li>
+      <li><b>サイコロ</b>：合計の大きい方が先攻。</li>
+      <li><b>ドラ</b>：先攻が両隣のヤマから1か所を選んでめくる。その下が裏ドラ表示牌。</li>
+      <li><b>手牌作り</b>：自分のヤマ34枚から13枚を選ぶ。時間切れなら足りない分は自動で補う。</li>
+      <li><b>打牌</b>：残り21枚から1枚ずつ、先攻から交互に各17打。テンパイなら第1打で自動リーチ（ダブリーにはならない）。</li>
+      <li><b>ロン</b>：相手の捨て牌でのみ。ロンした時点で満貫以上が確定していること（裏ドラは含めない）。</li>
+      <li><b>流局</b>：互いに17打してアガリが無ければ、賭け金は卓に残り、同額を積んで次局で決着。</li>
+    </ul>
+    <h3>役と判定</h3>
+    <ul>
+      <li>役：立直・一発・河底撈魚・平和・断么九・一盃口・飜牌・対々和・三色同順・三色同刻・三暗刻・小三元・混老頭・一気通貫・混全帯么九・七対子・混一色・二盃口・純全帯么九・清一色、役満（四暗刻・四喜和・清老頭・大三元・国士無双・字一色・緑一色・九蓮宝燈）</li>
+      <li>場風は東・自風は西（両者とも）。カン・流し満貫・赤ドラなし。</li>
+      <li>満貫は符計算あり（子のロンで8000点以上）。切り上げ満貫なし。</li>
+      <li><b>フリテン</b>：自分の当たり牌を切っていたらロンできない。当たり牌を見逃した場合（満貫に届かない当たり牌を含む）も、以後はフリテン。</li>
+      <li>裏ドラはアガリ後にめくるボーナス。</li>
+    </ul>
+    <h3>支払い（賭け金＝1単位）</h3>
+    <ul><li>満貫×1／跳満×1.5／倍満×2／三倍満×3／役満（数え役満を含む）×4／ダブル役満×8</li><li>通貨は架空のペリカ。</li></ul>
+    <h3>対戦の終わり</h3>
+    <ul>
+      <li>どちらかが破産するか、上限の局数に達したら終了。支払いが持ち金を超えたら全額を払って破産。</li>
+      <li>破産したとき、30%の確率で金貸しが現れる。初期持ち金の半分を利息2割で借りて、もう一局だけ戦える。勝てば1.2倍を返済して復活、負ければそのまま終了。</li>
+    </ul>
+    <h3>ヒント</h3>
+    <ul>
+      <li>手牌は最後まで変わらない。だから<b>第1打でリーチしなかった相手は、最後までアガれない</b>。</li>
+      <li>相手の捨て牌と同じ牌（現物）は、相手がフリテンになるので安全。自分が通した牌も以後は安全。</li>
+      <li>自分の当たり牌が残り21枚の中にあると、切ればフリテン。切らずに済むのは4枚まで。</li>
+    </ul>
+  </div>`;
+}
+
+function vOnline() {
+  const cfg = Net.config();
+  const head = `<div class="hud"><button class="q" data-act="go" data-to="title">←</button><span>オンライン対戦</span></div>`;
+  if (!cfg) return head + `<div class="panel"><div class="cap">準備中</div>
+    <p>Firebase の設定がまだありません。<code>index.html</code> の <code>FIREBASE_CONFIG</code> に貼るか、設定画面に貼り付けてください。</p>
+    <button class="btn" data-act="go" data-to="settings">設定へ</button></div>`;
+  const mr = +SET.maxRounds;
+  return head + `
+  ${lobby.err ? `<div class="warn">${esc(lobby.err)}</div>` : ''}
+  <div class="panel form">
+    <label>あなたの名前</label><input data-set="name" value="${esc(SET.name)}" maxlength="12">
+  </div>
+  <div class="panel">
+    <div class="cap">ルームを作る</div>
+    <div class="muted">初期 ${fmt(SET.initMoney)} ペリカ／${mr ? mr + '局' : '局数無制限'}／手牌作り ${+SET.handTime ? fmtTime(SET.handTime) : '無制限'}／打牌 ${+SET.discardTime ? SET.discardTime + '秒' : '無制限'}
+      <a href="#" data-act="go" data-to="settings">変更</a></div>
+    <button class="btn black block" data-act="create" ${lobby.busy ? 'disabled' : ''}>ルームを作る</button>
+  </div>
+  <div class="panel form">
+    <div class="cap">ルームに参加</div>
+    <div class="row"><input id="joinCode" data-bind="joinCode" value="${esc(lobby.code)}" placeholder="コード（5文字）" maxlength="5" style="text-transform:uppercase;font-family:var(--heavy);letter-spacing:.2em">
+    <button class="btn" data-act="join" ${lobby.busy ? 'disabled' : ''}>参加</button></div>
+  </div>`;
+}
+
+// ---------- 対局画面 ----------
+function emb(p) {
+  const S = G.S;
+  if (G.mode === 'cpu' && p !== G.me) return `<div class="emb">${CHARS[G.level].mark}</div>`;
+  const ch = (S.players[p].name || '?').trim().charAt(0) || '?';
+  return `<div class="emb${p === G.me || G.mode === 'hot' ? ' me' : ''}">${esc(ch)}</div>`;
+}
+function plate(p, v) {
+  const S = G.S, P = S.players[p];
+  const b = [];
+  if (p === v && G.mode !== 'hot') b.push('<span class="badge dark">YOU</span>');
+  if (S.first === p && ['dice', 'build', 'play', 'final'].includes(S.phase)) b.push('<span class="badge">先攻</span>');
+  if (S.riichi[p] && ['play', 'final', 'result'].includes(S.phase)) b.push('<span class="badge on">リーチ</span>');
+  if (P.loan) b.push(`<span class="badge on">借金 ${fmt(P.loan.debt)}</span>`);
+  if (G.mode === 'online' && p !== G.me && G.oppOnline === false) b.push('<span class="badge">切断中</span>');
+  return `<div class="plate" style="flex:1;min-width:0">${emb(p)}<div style="min-width:0">
+    <div class="nm">${esc(P.name)}</div><div class="money">${fmt(P.money)}<small> ペリカ</small></div><div>${b.join('')}</div></div></div>`;
+}
+function vHud(v) {
+  const S = G.S, mr = S.cfg.maxRounds;
+  const label = { cpu: `CPU・${CHARS[G.level] ? CHARS[G.level].lvl : ''}`, hot: '2人対戦', online: 'オンライン' }[G.mode] || '';
+  return `<div class="hud"><button class="q" data-act="quit" title="中断">✕</button>
+    <span>第${S.round}局${mr ? ' / ' + mr : ''}</span><span class="muted">${label}</span>
+    <span class="pot">${S.base ? '賭け金 ' + fmt(S.base) : '賭け金 交渉中'}</span></div>
+    <div class="row" style="margin-top:8px;flex-wrap:nowrap">${plate(1 - v, v)}${plate(v, v)}</div>`;
+}
+
+function vGame() {
+  const S = G.S;
+  if (!S) return vOnlineWait();
+  if (coverNeeded()) return vCover();
+  const v = viewer();
+  G.ui.lastViewer = v;
+  let body = '';
+  switch (S.phase) {
+    case 'bet': body = vBet(v); break;
+    case 'dice': body = vDice(v); break;
+    case 'build': body = vBuild(v); break;
+    case 'play': case 'final': body = vPlay(v); break;
+    case 'result': body = vResult(v); break;
+    case 'loan': body = vLoan(v); break;
+    case 'over': body = vOver(v); break;
+  }
+  const replay = G.replaying ? '<div class="info">対局データを読み込み中……</div>' : '';
+  return vHud(v) + replay + body;
+}
+
+function vOnlineWait() {
+  return `<div class="hud"><button class="q" data-act="quit">✕</button><span>オンライン対戦</span></div>
+  <div class="panel center slash"><div class="speed"></div>
+    <div class="muted">ルームコード</div><div class="code">${esc(G.code || '')}</div>
+    <p class="narration">相手にこのコードを伝えろ。<br>……卓に着く者を待っている。</p>
+  </div>`;
+}
+
+function vCover() {
+  const v = viewer();
+  return `<div class="cover"><div class="emb big me">${esc(nameOf(v).charAt(0))}</div>
+    <div class="narration" style="font-size:18px">${esc(nameOf(v))} の番だ。<br>相手は画面から目を逸らせ――</div>
+    <button class="btn black huge" data-act="uncover">見る</button></div>`;
+}
+
+function vBet(v) {
+  const S = G.S, B = S.bet, a = actorOf(S), { min, max } = betRange(S);
+  const log = B.log.map(x => `<div>${esc(nameOf(x.p))}：${x.accept ? '<b>承諾</b>' : fmt(x.amount) + ' ペリカ'}</div>`).join('');
+  let ctl = '';
+  if (isLocal(a)) {
+    const def = G.ui.betAmt != null ? G.ui.betAmt : (B.offer != null ? B.offer : Math.min(max, min * 5));
+    G.ui.betAmt = def;
+    const input = `<div class="row"><input id="betAmt" data-bind="betAmt" type="number" inputmode="numeric" step="1000" min="${min}" max="${max}" value="${def}" style="width:180px;font-family:var(--heavy);font-size:20px"> ペリカ</div>
+      <div class="quick">${[['min', '最低'], ['-10000', '−1万'], ['+10000', '+1万'], ['+100000', '+10万'], ['half', '½'], ['dbl', '×2'], ['max', '全額']].map(([op, l]) => `<button class="btn small" data-act="betq" data-op="${op}">${l}</button>`).join('')}</div>
+      <div class="muted">範囲：${fmt(min)} 〜 ${fmt(max)} ペリカ</div>`;
+    if (B.offer == null) {
+      ctl = `<p class="narration">${esc(nameOf(a))}、賭け金を提示しろ。</p>${input}
+        <button class="btn black block" data-act="betoffer">この額を提示する（残り${B.left[a]}回）</button>`;
+    } else {
+      ctl = `<p class="narration">${esc(nameOf(B.by))} の提示――</p><div class="amount">${fmt(B.offer)} ペリカ</div>
+        <button class="btn red block" data-act="betaccept">承諾する</button>
+        ${B.left[a] > 0 ? `<hr style="border:none;border-top:2px dashed #111"><div class="muted">または対案を出す</div>${input}
+        <button class="btn block" data-act="betoffer">対案を出す（残り${B.left[a]}回）</button>` : '<div class="warn">対案を出す権利はもう無い……承諾するしかない。</div>'}`;
+    }
+  } else {
+    ctl = `<p class="narration">${esc(nameOf(a))} が考えている……</p>${B.offer != null ? `<div class="amount">${fmt(B.offer)} ペリカ</div><div class="muted">あなたの提示に返答待ち</div>` : ''}`;
+  }
+  return `<div class="panel"><div class="cap">賭け金の交渉<small>満貫1回分＝この額</small></div>
+    ${log ? `<div class="betlog">${log}</div>` : ''}${ctl}
+    <div class="muted" style="margin-top:10px">支払い：満貫×1／跳満×1.5／倍満×2／三倍満×3／役満×4／ダブル役満×8</div></div>`;
+}
+
+function vDice(v) {
+  const S = G.S, rolled = G.ui.dice[S.round];
+  if (!rolled && !G.ui.diceTimer) {
+    G.ui.diceTimer = setTimeout(() => { G.ui.dice[S.round] = true; G.ui.diceTimer = null; if (screen === 'game') render(); }, 1500);
+  }
+  const face = (p, i) => rolled ? DIE[S.dice[p][i] - 1] : DIE[Math.floor(Math.random() * 6)];
+  const dice = [0, 1].map(p => `<div class="who"><div class="${rolled ? '' : 'rolling'}"><span class="die">${face(p, 0)}</span><span class="die">${face(p, 1)}</span></div>
+    <div class="sum">${rolled ? S.dice[p][0] + S.dice[p][1] : '…'}</div><div class="muted">${esc(nameOf(p))}</div></div>`).join('');
+  let ctl = '';
+  if (rolled) {
+    if (S.first === v && isLocal(v)) {
+      ctl = `<div class="cap" style="margin-top:14px">ドラ表示牌をめくれ<small>両隣のヤマから1か所</small></div>
+        ${[2, 3].map(w => `<div class="muted">${w === 2 ? '左' : '右'}のヤマ</div><div class="wallrow">${[...Array(17).keys()].map(s => `<button class="stack" data-act="dora" data-w="${w}" data-s="${s}" aria-label="${w === 2 ? '左' : '右'}${s + 1}">${back()}${back()}</button>`).join('')}</div>`).join('')}
+        <div class="muted">上の牌がドラ表示牌、その下が裏ドラ表示牌になる。</div>`;
+    } else ctl = `<p class="narration">${esc(nameOf(S.first))} がドラ表示牌を選んでいる……</p>`;
+  }
+  return `<div class="panel center"><div class="cap">先攻・後攻</div>
+    ${S.carryRound ? `<div class="info">前局は流局。賭け金 <b>${fmt(S.base / 2)}</b> に同額を積み、この局は <b>${fmt(S.base)}</b> ペリカの勝負。</div>` : ''}
+    <div class="dice">${dice}</div>
+    ${rolled ? `<div class="narration">先攻――${esc(nameOf(S.first))}</div>` : '<div class="muted">サイコロを振っている……</div>'}
+    <div style="text-align:left">${ctl}</div></div>`;
+}
+
+function doraHTML(showUra) {
+  const S = G.S;
+  if (!S.dora) return '';
+  return `<div class="row"><span class="muted">ドラ表示</span>${tile(tType(S.dora.ind), { cls: 's' })}
+    ${showUra === undefined ? '' : `<span class="muted">裏</span>${showUra ? tile(tType(S.dora.ura), { cls: 's flip' }) : back('s')}`}
+    <span class="muted">→ ドラ ${tileName(doraOf(tType(S.dora.ind)))}</span></div>`;
+}
+
+// 手牌分析（アシスト）
+function anaHTML(ids, wallIds, opts = {}) {
+  const S = G.S;
+  if (ids.length < 13) return `<div class="info">あと <b>${13 - ids.length}</b> 枚選ぶ</div>`;
+  const types = ids.map(tType);
+  const wc = countsOf(wallIds.map(tType));
+  const c = evaluateHand(types, wc, [tType(S.dora.ind)]);
+  if (!c) return `<div class="warn"><b>ノーテン</b>――リーチはつかず、この局はアガれない。守りに徹する手だ。</div>`;
+  const rows = c.waits.map(w => `<tr><td>${tile(w.t, { cls: 'xs' })}</td>
+    <td>${w.r ? fmtScore(w.r) : '役なし'}${opts.detail && w.r ? `<div class="muted">${w.r.yaku.map(y => y[0] + (typeof y[1] === 'number' ? y[1] : '')).join('・')}${w.r.fu && !w.r.yakuman ? '／' + w.r.fu + '符' : ''}</div>` : ''}</td>
+    <td>${w.mult >= 1 ? `<span class="ok">◯ ×${w.mult}</span>` : '<span class="ng">× 満貫未満</span>'}</td>
+    <td>${w.live}</td><td>${w.inPool ? `<span class="ng">${w.inPool}</span>` : '0'}</td></tr>`).join('');
+  const warns = [];
+  if (c.poolWaits > 4) warns.push(`<div class="warn">当たり牌が捨て牌候補（残り21枚）に <b>${c.poolWaits}枚</b>。切らずに残せるのは4枚まで――<b>いずれ必ずフリテン</b>になる。</div>`);
+  else if (c.poolWaits > 0) warns.push(`<div class="warn">当たり牌が捨て牌候補に <b>${c.poolWaits}枚</b>。最後まで切らずに残すこと（残せるのは4枚まで）。</div>`);
+  if (!c.allMangan) warns.push(`<div class="warn">満貫に届かない待ちがある。その牌が出たら見逃すしかなく、<b>以後フリテン</b>。</div>`);
+  if (c.allMangan && c.poolWaits === 0) warns.push(`<div class="info">全ての待ちで満貫以上。</div>`);
+  return `<div class="ana"><table><tr><th>待ち</th><th>点数（立直込・裏なし）</th><th>判定</th><th>見えない枚数</th><th>自分の捨て候補</th></tr>${rows}</table>
+    ${warns.join('')}<div class="muted">※第1打の自動リーチ込み。一発・河底・裏ドラは含まない。</div></div>`;
+}
+
+function vBuild(v) {
+  const S = G.S;
+  if (S.hands[v]) {
+    return `<div class="panel"><div class="cap">手牌確定</div>${doraHTML()}
+      <div class="zone"><h4>あなたの手牌</h4>${tilesRow(S.hands[v].map(tType))}</div>
+      ${SET.assist ? anaHTML(S.hands[v], S.walls[v]) : ''}
+      <p class="narration">${esc(nameOf(1 - v))} が手牌を組んでいる……</p></div>`;
+  }
+  return buildPanel(v, 'build');
+}
+function buildPanel(v, mode) {
+  const S = G.S, sel = G.ui.sel;
+  const wall = sortIds(S.walls[v]);
+  const groups = [0, 1, 2, 3].map(g => wall.filter(id => Math.min(3, Math.floor(tType(id) / 9)) === g));
+  const wallHTML = groups.filter(g => g.length).map(g => `<div class="tiles gap" style="margin:6px 0">${g.map(id => tile(tType(id), { id, act: 'seltile', cls: 'click' + (sel.includes(id) ? ' sel' : '') })).join('')}</div>`).join('');
+  const handHTML = sel.length ? sortIds(sel).map(id => tile(tType(id), { id, act: 'seltile', cls: 'click' })).join('') : '<span class="muted">ヤマから13枚をタップ</span>';
+  const assist = mode === 'practice' ? (SET.assist || G.ui.prac.judged) : SET.assist;
+  return `<div class="panel">
+    <div class="row between"><div class="cap" style="margin:0">手牌を作れ<small>34枚から13枚</small></div>${timerHTML()}</div>
+    <div class="timebar"><i id="timebar" style="width:100%"></i></div>
+    <div style="margin-top:8px">${doraHTML()}</div>
+    <div class="zone"><h4>あなたのヤマ（34枚）</h4>${wallHTML}</div>
+    <div class="zone"><h4>手牌（${sel.length}/13）</h4><div class="tiles" style="min-height:60px">${handHTML}</div></div>
+    ${assist ? anaHTML(sel, S.walls[v], { detail: mode === 'practice' }) : ''}
+  </div>
+  <div class="actionbar">
+    <button class="btn small" data-act="buildclear">クリア</button>
+    <span class="spacer"></span>
+    ${mode === 'practice' ? '' : `<button class="btn black" data-act="buildok" ${sel.length === 13 ? '' : 'disabled'}>この13枚で勝負</button>`}
+  </div>`;
+}
+
+function riverHTML(p) {
+  const S = G.S;
+  const lastP = S.phase === 'play' || S.phase === 'final' ? 1 - S.turn : -1;
+  const d = S.discards[p];
+  return d.map((id, i) => tile(tType(id), { cls: 's' + (i === 0 && S.riichi[p] ? ' side' : '') + (p === lastP && i === d.length - 1 ? ' last' : '') })).join('');
+}
+
+function vPlay(v) {
+  const S = G.S, o = 1 - v;
+  const myTurn = S.turn === v && isLocal(v);
+  const chk = S.turn === v ? ronCheck(S, v) : { ok: false };
+  const pool = S.pools[v].filter(id => !S.discards[v].includes(id));
+  const oppDiscT = new Set(S.discards[o].map(tType));
+  const myWaits = S.waits[v];
+  const canPick = myTurn && S.phase === 'play';
+  const poolHTML = pool.map(id => {
+    const t = tType(id);
+    let mark = '', mc = '';
+    if (SET.assist) {
+      if (myWaits.includes(t)) { mark = '当'; mc = 'hit'; }
+      else if (oppDiscT.has(t)) { mark = '現'; mc = 'safe'; }
+    }
+    return tile(t, { id, act: canPick ? 'pick' : null, cls: (canPick ? 'click' : '') + (G.ui.pick === id ? ' pick' : ''), mark, markCls: mc });
+  }).join('');
+  let waitInfo = '';
+  if (SET.assist) {
+    if (!myWaits.length) waitInfo = '<span class="badge">ノーテン</span>';
+    else waitInfo = `<span class="muted">待ち</span> ${myWaits.map(t => tile(t, { cls: 'xs' })).join('')}${S.furiten[v] ? '<span class="badge on">フリテン</span>' : ''}`;
+  } else if (S.furiten[v]) waitInfo = '<span class="badge on">フリテン</span>';
+  let msg = '';
+  if (S.turn === v && chk.hit && !chk.ok && SET.assist) {
+    if (chk.reason === 'cheap') msg = `<div class="warn">当たり牌……だが <b>${fmtScore(chk.eval)}</b>。満貫に届かずロンできない。見逃せば<b>フリテン</b>。</div>`;
+    else if (chk.reason === 'furiten') msg = `<div class="warn">当たり牌――だがフリテンだ。</div>`;
+    else if (chk.reason === 'noyaku') msg = `<div class="warn">当たり牌だが役が無い。見逃せば<b>フリテン</b>。</div>`;
+  }
+  let bar = '';
+  if (myTurn) {
+    if (chk.ok) bar += `<button class="btn red huge" data-act="ron">ロン</button>`;
+    if (S.phase === 'final') bar += `<button class="btn" data-act="pass">${chk.ok ? '見送る' : '流局へ'}</button>`;
+    else if (G.ui.pick != null) bar += `<button class="btn black" data-act="discard">${tile(tType(G.ui.pick), { cls: 'xs' })} を切る</button>`;
+    else bar += `<span class="muted">切る牌をタップ（もう一度タップで打牌）</span>`;
+  } else bar += `<span class="narration" style="font-size:14px">${esc(nameOf(S.turn))} の番……</span>`;
+  const finalNote = S.phase === 'final' ? `<div class="info">最後の一打。${esc(nameOf(S.turn))} がロンしなければ流局。ロンすれば<b>河底撈魚</b>がつく。</div>` : '';
+  return `
+    <div class="zone"><h4>${esc(nameOf(o))} の捨て牌（${S.discards[o].length}/17）</h4><div class="river">${riverHTML(o)}</div></div>
+    <div class="mid">${doraHTML()}<span class="spacer"></span><span class="turnflag">${S.turn === v ? 'あなたの番' : '相手の番'}</span></div>
+    <div class="zone"><h4>${esc(nameOf(v))} の捨て牌（${S.discards[v].length}/17）</h4><div class="river">${riverHTML(v)}</div></div>
+    <div class="zone"><h4>手牌</h4>${tilesRow(S.hands[v].map(tType))}<div class="row" style="margin-top:4px">${waitInfo}</div></div>
+    <div class="zone"><h4>捨て牌候補（残り${pool.length}枚／あと${17 - S.discards[v].length}打）</h4><div class="tiles gap">${poolHTML}</div></div>
+    ${msg}${finalNote}
+    <div class="actionbar">${bar}<span class="spacer"></span>${S.turn === v ? timerHTML() : ''}</div>`;
+}
+
+function vResult(v) {
+  const S = G.S, R = S.result;
+  const handOf = p => S.hands[p].map(tType);
+  const nextBtn = `<button class="btn black block" data-act="next">次へ</button>`;
+  if (R.type === 'draw') {
+    return `<div class="panel"><div class="cap">流局</div>
+      <p class="narration">17打――誰も地雷を踏まなかった。<br>賭け金 ${fmt(R.base)} ペリカは卓に残る。</p>
+      <div class="info">次の局は同額を積んで <b>${fmt(R.base * 2)}</b> ペリカの勝負。</div>
+      ${[0, 1].map(p => `<div class="zone"><h4>${esc(nameOf(p))} の手牌${S.waits[p].length ? '（待ち：' + S.waits[p].map(tileName).join('・') + '）' : '（ノーテン）'}</h4>${tilesRow(handOf(p))}</div>`).join('')}
+      ${doraHTML(true)}</div>${nextBtn}`;
+  }
+  const w = R.winner, l = R.loser;
+  const flipped = G.ui.ura[S.round];
+  if (!flipped && !G.ui.uraTimer) {
+    G.ui.uraTimer = setTimeout(() => { G.ui.ura[S.round] = true; G.ui.uraTimer = null; if (screen === 'game') render(); }, 1900);
+  }
+  const E = flipped ? R.eval : R.evalNoUra;
+  const yakuRows = E.yaku.map(y => `<tr><td>${esc(y[0])}</td><td>${typeof y[1] === 'number' ? y[1] + '翻' : y[1]}</td></tr>`).join('');
+  const total = E.yakuman ? E.name : `${E.han}翻${E.fu ? ' ' + E.fu + '符' : ''}　${E.name || ''}`;
+  const notes = R.notes.map(n => {
+    if (n.k === 'repay') return `<div class="info">${esc(nameOf(n.p))} は借金 ${fmt(n.debt)} ペリカを返済した。</div>`;
+    if (n.k === 'bankrupt') return `<div class="warn"><b>${esc(nameOf(n.p))} 破産</b>――持ち金が尽きた。</div>`;
+    if (n.k === 'loanlost') return `<div class="warn">${esc(nameOf(n.p))} は借金を返せなかった……</div>`;
+    return '';
+  }).join('');
+  return `<div class="panel slash"><div class="speed"></div>
+    <div class="row between"><div class="bigname">ロン</div><div class="narration">${esc(nameOf(w))} ← ${esc(nameOf(l))}</div></div>
+    <div class="zone"><h4>${esc(nameOf(w))} の手牌</h4><div class="tiles">${handOf(w).map(t => tile(t)).join('')}<span class="wingap"></span>${tile(tType(R.tile), { cls: 'win' })}</div></div>
+    ${doraHTML(!!flipped)}
+    ${flipped ? '' : '<p class="narration">裏ドラ……めくるぞ――</p>'}
+    <table class="yaku">${yakuRows}</table>
+    <div class="row between" style="margin-top:8px"><div class="pay">${total}</div><div class="pay">×${E.mult}</div></div>
+    ${flipped ? `<div class="panel tight" style="margin:10px 0 0"><div class="pay">${esc(nameOf(l))} → ${esc(nameOf(w))}</div>
+      <div>${fmt(R.base)} × ${R.eval.mult} = <b>${fmt(R.due)}</b> ペリカ${R.pay < R.due ? `<br><span class="red">持ち金が足りない――全額 ${fmt(R.pay)} ペリカを支払う</span>` : ''}</div></div>${notes}` : ''}
+    <div class="zone"><h4>${esc(nameOf(l))} の手牌${S.waits[l].length ? '（待ち：' + S.waits[l].map(tileName).join('・') + '）' : '（ノーテン）'}</h4>${tilesRow(handOf(l))}</div>
+  </div>${flipped ? nextBtn : ''}`;
+}
+
+function vLoan(v) {
+  const S = G.S, p = S.loanP;
+  const amt = Math.floor(S.cfg.initMoney / 2), debt = Math.floor(amt * 1.2);
+  const mine = isLocal(p);
+  return `<div class="panel slash center"><div class="speed"></div>
+    <div class="emb big" style="margin:0 auto">${SHARK.mark}</div>
+    <div class="nm" style="font-family:var(--heavy);font-size:20px;margin-top:6px">${SHARK.name}<small class="muted">　${SHARK.title}</small></div>
+    <div class="bubble" style="margin:14px auto;max-width:480px;text-align:left">「……${esc(nameOf(p))}、破産か。いい顔してるじゃねえか。<br>
+      <b>${fmt(amt)}</b> ペリカ、貸してやる。利息は2割――<b>${fmt(debt)}</b> で返してもらう。<br>
+      チャンスは一局だけだ。勝てば返して終わり。負けたら……分かってるな？」</div>
+    ${mine ? `<div class="row" style="justify-content:center"><button class="btn red" data-act="loan" data-a="1">借りる</button><button class="btn" data-act="loan" data-a="0">断る</button></div>`
+      : `<p class="narration">${esc(nameOf(p))} の返答を待っている……</p>`}
+  </div>`;
+}
+
+function vOver(v) {
+  const S = G.S;
+  const reason = { rounds: '規定の局数が終わった。', bankrupt: '破産――勝負は決した。', loanlost: '借金を返せず、卓を去った。' }[S.overReason] || '';
+  const wn = S.winner === -1 ? '引き分け' : esc(nameOf(S.winner)) + ' の勝ち';
+  const hist = S.history.map(h => `<tr><td>第${h.round}局</td><td>${fmt(h.base)}</td><td>${h.type === 'draw' ? '流局' : esc(nameOf(h.winner)) + '：' + esc(h.name)}</td><td>${h.pay ? fmt(h.pay) : ''}</td></tr>`).join('');
+  return `<div class="panel slash center"><div class="speed"></div>
+    <div class="cap">決着</div><p class="narration">${reason}</p>
+    <div class="bigname">${wn}</div>
+    <div class="row" style="justify-content:center;margin-top:10px">${[0, 1].map(p => `<div class="plate">${emb(p)}<div><div class="nm">${esc(nameOf(p))}</div><div class="money">${fmt(S.players[p].money)}<small> ペリカ</small></div></div></div>`).join('')}</div>
+  </div>
+  <div class="panel"><div class="cap" style="font-size:17px">対局の記録</div><table class="hist"><tr><th>局</th><th>賭け金</th><th>結果</th><th>支払い</th></tr>${hist}</table></div>
+  <button class="btn black block" data-act="totitle">タイトルへ</button>`;
+}
+
+// ---------- 練習 ----------
+function vPractice() {
+  const S = G.S, pr = G.ui.prac;
+  let extra = '';
+  if (pr.judged && G.ui.sel.length === 13) {
+    const pool = S.walls[0].filter(id => !G.ui.sel.includes(id)).map(tType).sort((a, b) => a - b);
+    extra += `<div class="panel"><div class="cap" style="font-size:17px">捨て牌候補になる21枚</div>${tilesRow(pool, 's')}</div>`;
+  }
+  if (pr.cpu) {
+    extra += `<div class="panel"><div class="cap" style="font-size:17px">${CHARS.strong.name}（強）ならこう組む</div>
+      ${tilesRow(sortIds(pr.cpu).map(tType))}${anaHTML(pr.cpu, S.walls[0], { detail: true })}
+      <button class="btn small" data-act="praccopy">この手を自分の手牌にする</button></div>`;
+  }
+  return `<div class="hud"><button class="q" data-act="totitle">✕</button><span>手牌作り練習</span></div>
+    ${buildPanel(0, 'practice')}${extra}
+    <div class="row" style="margin-top:10px">
+      <button class="btn black" data-act="pracjudge" ${G.ui.sel.length === 13 ? '' : 'disabled'}>判定する</button>
+      <button class="btn" data-act="praccpu">CPU（強）の手を見る</button>
+      <button class="btn" data-act="practice">新しいヤマ</button>
+    </div>`;
+}
+function pracTimeUp() {
+  G.ui.sel = autoFillHand(G.S, 0, G.ui.sel);
+  G.ui.prac.judged = true;
+  toast('時間切れ――足りない牌を自動で補った');
+  render();
+}
+
+// ============================================================
+//  操作
+// ============================================================
+const ACT = {
+  go(el) { lobby.err = ''; screen = el.dataset.to; render(); },
+  totitle() { leaveGame(); screen = 'title'; render(); },
+  cpu(el) { startLocal('cpu', el.dataset.lv); },
+  hot() { startLocal('hot'); },
+  practice() { startPractice(); },
+  quit() {
+    if (G && G.S && G.S.phase !== 'over' && !confirm(G.mode === 'online' ? '対局を中断してタイトルに戻りますか？（後で「対局に復帰」できます）' : '対局を中断してタイトルに戻りますか？')) return;
+    leaveGame(); screen = 'title'; render();
+  },
+  uncover() { G.ui.coverDone = coverKey(); render(); },
+  betq(el) {
+    const { min, max } = betRange(G.S);
+    let v = +G.ui.betAmt || min;
+    const op = el.dataset.op;
+    if (op === 'min') v = min; else if (op === 'max') v = max; else if (op === 'half') v = v / 2; else if (op === 'dbl') v = v * 2; else v += +op;
+    v = Math.min(max, Math.max(min, Math.round(v / 1000) * 1000));
+    G.ui.betAmt = v;
+    const inp = $('#betAmt'); if (inp) inp.value = v;
+  },
+  betoffer() {
+    const S = G.S, { min, max } = betRange(S);
+    const v = Math.min(max, Math.max(min, Math.round((+G.ui.betAmt || min) / 1000) * 1000));
+    send({ t: 'offer', p: actorOf(S), amount: v });
+  },
+  betaccept() { send({ t: 'accept', p: actorOf(G.S) }); },
+  dora(el) { send({ t: 'dora', p: G.S.first, wall: +el.dataset.w, stack: +el.dataset.s }); },
+  seltile(el) {
+    const id = +el.dataset.id, sel = G.ui.sel, i = sel.indexOf(id);
+    if (i >= 0) sel.splice(i, 1); else if (sel.length < 13) sel.push(id); else return toast('13枚まで');
+    if (G.mode === 'practice') G.ui.prac.judged = false;
+    render();
+  },
+  buildclear() { G.ui.sel = []; render(); },
+  buildok() { if (G.ui.sel.length === 13) send({ t: 'hand', p: viewer(), ids: G.ui.sel.slice() }); },
+  pick(el) {
+    const id = +el.dataset.id;
+    if (G.ui.pick === id) return ACT.discard();
+    G.ui.pick = id; render();
+  },
+  discard() {
+    const S = G.S, v = viewer();
+    if (G.ui.pick == null) return;
+    send({ t: 'discard', p: v, n: S.discards[v].length, id: G.ui.pick });
+  },
+  ron() { send({ t: 'ron', p: viewer() }); },
+  pass() { send({ t: 'pass', p: viewer() }); },
+  next() { send({ t: 'next', p: viewer() }); },
+  loan(el) { send({ t: 'loan', p: G.S.loanP, accept: el.dataset.a === '1' }); },
+  pracjudge() { G.ui.prac.judged = true; render(); },
+  praccpu() {
+    toast('考えている……');
+    setTimeout(() => { G.ui.prac.cpu = pickHand('strong', G.S.walls[0], tType(G.S.dora.ind)); render(); }, 30);
+  },
+  praccopy() { G.ui.sel = G.ui.prac.cpu.slice(); G.ui.prac.judged = true; render(); },
+  async create() {
+    lobby.busy = true; lobby.err = ''; render();
+    try {
+      const cfg = cfgFromSettings(newSeed(), null);
+      delete cfg.names;
+      const code = await Net.createRoom(cfg, SET.name);
+      LS.set('room', { code, role: 'host' });
+      startOnline(code, 'host');
+    } catch (e) { lobby.err = e.message; }
+    lobby.busy = false; render();
+  },
+  async join() {
+    const code = (lobby.code || '').toUpperCase().trim();
+    if (code.length < 5) { lobby.err = 'コードを入力してください'; return render(); }
+    lobby.busy = true; lobby.err = ''; render();
+    try {
+      const role = await Net.joinRoom(code, SET.name);
+      LS.set('room', { code, role });
+      startOnline(code, role);
+    } catch (e) { lobby.err = e.message; }
+    lobby.busy = false; render();
+  },
+  async resume() {
+    const room = LS.get('room', null);
+    if (!room) return;
+    try { await Net.init(); startOnline(room.code, room.role); } catch (e) { lobby.err = e.message; screen = 'online'; render(); }
+  },
+};
+
+function leaveGame() {
+  if (G && G.mode === 'online') Net.leave();
+  if (G && G.S && G.S.phase === 'over' && G.mode === 'online') LS.del('room');
+  G = null; Narr.clear();
+}
+
+function startOnline(code, role) {
+  Narr.clear();
+  G = { mode: 'online', me: role === 'host' ? 0 : 1, S: null, ui: freshUI(), timer: null, replaying: true, oppOnline: true, code };
+  screen = 'game';
+  render();
+  const g = G;
+  Net.watch(code, role, {
+    onRoom(room) {
+      if (G !== g) return;
+      if (!g.S && room.guest) g.S = newMatch(Object.assign({}, room.cfg, { names: [room.host.name, room.guest.name] }));
+      render();
+    },
+    onAction(a, replay) { if (G === g && g.S) commit(a, replay); },
+    onReplayDone() {
+      if (G !== g) return;
+      g.replaying = false;
+      render();
+      if (g.S.phase === 'bet' && g.S.bet.log.length === 0) onEvents([{ k: 'round', round: g.S.round }]);
+      else toast(`第${g.S.round}局に復帰した`);
+    },
+    onPresence(p) {
+      if (G !== g) return;
+      const was = g.oppOnline;
+      g.oppOnline = !!p[role === 'host' ? 'guest' : 'host'];
+      if (g.S && was !== g.oppOnline) { toast(g.oppOnline ? '相手が戻ってきた' : '相手の接続が切れた'); render(); }
+    },
+    onError(msg) { if (G === g) { LS.del('room'); lobby.err = msg; leaveGame(); screen = 'online'; render(); } },
+  });
+}
+
+// ---------- イベント ----------
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  const f = ACT[el.dataset.act];
+  if (f) { e.preventDefault(); f(el); }
+});
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (el.dataset.bind === 'betAmt' && G) G.ui.betAmt = +el.value;
+  if (el.dataset.bind === 'joinCode') lobby.code = el.value.toUpperCase();
+});
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el.dataset.set) {
+    const k = el.dataset.set;
+    let v = el.value;
+    if (k === 'assist') v = v === 'true';
+    else if (typeof DEF_SET[k] === 'number') v = +v;
+    else v = String(v).trim().slice(0, 12) || DEF_SET[k];
+    SET[k] = v; LS.set('settings', SET);
+  }
+  if (el.hasAttribute('data-fb')) {
+    const txt = el.value.trim();
+    if (!txt) { localStorage.removeItem('seventeen_fbcfg'); toast('Firebase設定を消去'); }
+    else if (parseFirebaseConfig(txt)) { localStorage.setItem('seventeen_fbcfg', txt); toast('Firebase設定を保存した'); }
+    else toast('設定を読み取れない（apiKey が見つからない）');
+    render();
+  }
+});
+
+render();
+
+// デバッグ用（ブラウザのコンソールから状態を覗ける）
+window.__seventeen = { get G() { return G; }, pickHand, chooseDiscard, ronCheck, tType, render };
