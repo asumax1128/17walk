@@ -163,12 +163,28 @@ input, select, textarea { font: inherit; border: 2px solid var(--ink); backgroun
 .stack:hover .tile, .stack.pick .tile { transform: translateY(-4px); box-shadow: 0 0 0 2px var(--red); }
 
 /* サイコロ */
-.dice { display: flex; gap: 22px; justify-content: center; margin: 8px 0; }
-.dice .who { text-align: center; }
-.die { font-size: 56px; line-height: 1; display: inline-block; }
-.rolling .die { animation: roll .12s infinite; }
-@keyframes roll { 0% { transform: rotate(-12deg) } 50% { transform: rotate(12deg) translateY(-4px) } 100% { transform: rotate(-12deg) } }
-.sum { font-family: var(--heavy); font-weight: 800; font-size: 20px; }
+.tray { position: relative; height: 300px; margin: 10px 0 14px; border: 4px solid var(--ink); border-radius: 8px; overflow: hidden; perspective: 800px;
+  background-color: #2b2b2b; background-image: radial-gradient(circle, #444 1px, transparent 1.4px), radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,.55));
+  background-size: 4px 4px, 100% 100%; box-shadow: inset 0 0 0 3px #555, inset 0 8px 24px rgba(0,0,0,.7), 5px 5px 0 var(--ink); }
+.tdiv { position: absolute; left: 10px; right: 10px; top: 50%; border-top: 2px dashed rgba(255,255,255,.25); }
+.tlabel { position: absolute; right: 10px; color: #fff; font-size: 12px; letter-spacing: .1em; opacity: .85; z-index: 0; }
+.tlabel b { display: inline-block; margin-left: 6px; font-family: var(--sfx); font-weight: 400; font-size: 22px; vertical-align: middle; }
+.tlabel.top { top: 6px; } .tlabel.bot { bottom: 6px; }
+.die3 { position: absolute; left: 0; top: 0; width: 46px; height: 46px; transform-style: preserve-3d; will-change: transform; z-index: 1; }
+.dshadow { position: absolute; inset: 3px; border-radius: 10px; background: #000; opacity: .5; filter: blur(5px); transform: translate(3px, 5px); }
+.cube { position: absolute; inset: 0; transform-style: preserve-3d; will-change: transform; }
+.cube::before, .cube::after { content: ""; position: absolute; inset: 2px; background: #d9d2c1; }
+.cube::before { transform: rotateY(90deg); } .cube::after { transform: rotateX(90deg); }
+.face { position: absolute; inset: 0; border-radius: 8px; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); padding: 6px;
+  background: radial-gradient(circle at 30% 25%, #fffdf7, #ece6d8 65%, #d3cbb7); box-shadow: inset 0 0 0 1px rgba(0,0,0,.12), inset -2px -3px 6px rgba(0,0,0,.18); backface-visibility: hidden; }
+.face.front { transform: translateZ(23px); } .face.back { transform: rotateY(180deg) translateZ(23px); }
+.face.right { transform: rotateY(90deg) translateZ(23px); } .face.left { transform: rotateY(-90deg) translateZ(23px); }
+.face.top { transform: rotateX(90deg) translateZ(23px); } .face.bottom { transform: rotateX(-90deg) translateZ(23px); }
+.pip { width: 8px; height: 8px; border-radius: 50%; place-self: center; background: radial-gradient(circle at 40% 35%, #555, #000 70%); box-shadow: inset 0 1px 1px rgba(0,0,0,.6), 0 1px 0 rgba(255,255,255,.6); }
+.pip.one { width: 16px; height: 16px; background: radial-gradient(circle at 40% 35%, #f04040, #a50d0d 70%); }
+.shakebtn { touch-action: none; user-select: none; -webkit-user-select: none; }
+.shakebtn.shaking { animation: shake .09s infinite; }
+@keyframes shake { 0% { transform: translate(-3px, 1px) rotate(-1.5deg); } 50% { transform: translate(3px, -2px) rotate(1.5deg); } 100% { transform: translate(-2px, 2px) rotate(-1deg); } }
 
 /* 賭け金 */
 .betlog { font-family: var(--serif); font-weight: 700; margin: 6px 0 10px; }
@@ -1218,6 +1234,164 @@ const TILE_SVG = (() => {
   return out;
 })();
 
+// ---- dice.js ----
+// ============================================================
+//  dice.js — 3Dサイコロ（物理っぽい転がり・音）
+//  出目はエンジン側で決まっている（S.dice）。演出はその目で止まるように逆算する。
+// ============================================================
+'use strict';
+
+const DieFX = (() => {
+  const SIZE = 46;
+  // 各面を正面（=真上から見た上面）に向けるための回転
+  const ORIENT = { 1: [0, 0], 6: [0, 180], 3: [0, -90], 4: [0, 90], 5: [-90, 0], 2: [90, 0] };
+  const PIPS = {
+    1: [[2, 2]], 2: [[1, 3], [3, 1]], 3: [[1, 3], [2, 2], [3, 1]], 4: [[1, 1], [1, 3], [3, 1], [3, 3]],
+    5: [[1, 1], [1, 3], [2, 2], [3, 1], [3, 3]], 6: [[1, 1], [2, 1], [3, 1], [1, 3], [2, 3], [3, 3]],
+  };
+  const FACES = [['front', 1], ['back', 6], ['right', 3], ['left', 4], ['top', 5], ['bottom', 2]];
+
+  function faceHTML(n) {
+    return PIPS[n].map(([r, c]) => `<i class="pip${n === 1 ? ' one' : ''}" style="grid-row:${r};grid-column:${c}"></i>`).join('');
+  }
+  function dieHTML(id, st) {
+    const tf = st ? posTF(st) : 'translate(-200px,-200px)';
+    const rot = st ? rotTF(st) : '';
+    return `<div class="die3" id="${id}" style="transform:${tf}"><div class="dshadow"></div><div class="cube" style="transform:${rot}">${FACES.map(([c, n]) => `<div class="face ${c}">${faceHTML(n)}</div>`).join('')}</div></div>`;
+  }
+  const posTF = s => `translate(${s.x.toFixed(1)}px,${(s.y - (s.h || 0) * .35).toFixed(1)}px) scale(${(1 + (s.h || 0) * .004).toFixed(3)})`;
+  const rotTF = s => `rotateZ(${s.rz.toFixed(1)}deg) rotateX(${s.rx.toFixed(1)}deg) rotateY(${s.ry.toFixed(1)}deg)`;
+
+  // ---------- 音（WebAudio でカラカラ鳴らす） ----------
+  let ac = null;
+  function clack(vol, pitch = 1) {
+    try {
+      ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+      if (ac.state === 'suspended') ac.resume();
+      const len = 0.045;
+      const buf = ac.createBuffer(1, Math.floor(ac.sampleRate * len), ac.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 7);
+      const src = ac.createBufferSource(); src.buffer = buf;
+      const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = (1800 + Math.random() * 1600) * pitch; f.Q.value = 4;
+      const g = ac.createGain(); g.gain.value = Math.min(0.55, vol);
+      src.connect(f).connect(g).connect(ac.destination); src.start();
+    } catch (e) { /* 音なしで続行 */ }
+  }
+
+  // ---------- 物理シミュレーション ----------
+  // area: {x0,y0,w,h}（その中を転がる）、2個のサイコロを同時に投げる
+  function simulate(area, from, faces) {
+    const dt = 1 / 120, G = 2600, D = SIZE;
+    const ds = faces.map((f, i) => {
+      const dir = from === 'bottom' ? -1 : 1;
+      return {
+        x: area.x0 + (from === 'bottom' ? 6 + i * 30 : area.w - D - 6 - i * 30) + Math.random() * 10,
+        y: area.y0 + (from === 'bottom' ? area.h - D - 4 : 4) - dir * Math.random() * 4,
+        vx: (from === 'bottom' ? 1 : -1) * (380 + Math.random() * 320),
+        vy: dir * (260 + Math.random() * 260) * (from === 'bottom' ? 1 : -1) * -1,
+        h: 50 + Math.random() * 30, vh: 160 + Math.random() * 140,
+        dist: 0, frames: [], face: f,
+      };
+    });
+    // 下から投げる → 上向き（vy<0）、上から → 下向き
+    ds.forEach(d => { d.vy = (from === 'bottom' ? -1 : 1) * Math.abs(d.vy); });
+    const events = [];
+    let t = 0;
+    for (let step = 0; step < 120 * 3.6; step++) {
+      t += dt;
+      for (const d of ds) {
+        d.vh -= G * dt; d.h += d.vh * dt;
+        if (d.h <= 0) {
+          d.h = 0;
+          if (Math.abs(d.vh) > 140) { events.push([t, Math.min(1, Math.abs(d.vh) / 900) * .5, 1]); d.vh = -d.vh * .42; d.vx *= .86; d.vy *= .86; }
+          else d.vh = 0;
+        }
+        const fr = d.h > 0 ? .999 : .984;
+        d.vx *= fr; d.vy *= fr;
+        d.x += d.vx * dt; d.y += d.vy * dt;
+        const L = area.x0, R = area.x0 + area.w - D, T = area.y0, B = area.y0 + area.h - D;
+        if (d.x < L) { d.x = L; if (Math.abs(d.vx) > 40) events.push([t, Math.abs(d.vx) / 2000, .8]); d.vx = Math.abs(d.vx) * .55; }
+        if (d.x > R) { d.x = R; if (Math.abs(d.vx) > 40) events.push([t, Math.abs(d.vx) / 2000, .8]); d.vx = -Math.abs(d.vx) * .55; }
+        if (d.y < T) { d.y = T; if (Math.abs(d.vy) > 40) events.push([t, Math.abs(d.vy) / 2000, .8]); d.vy = Math.abs(d.vy) * .55; }
+        if (d.y > B) { d.y = B; if (Math.abs(d.vy) > 40) events.push([t, Math.abs(d.vy) / 2000, .8]); d.vy = -Math.abs(d.vy) * .55; }
+      }
+      // サイコロ同士の衝突
+      const [a, b] = ds;
+      const dx = b.x - a.x, dy = b.y - a.y, dd = Math.hypot(dx, dy);
+      if (dd < D * .95 && dd > 0.01) {
+        const nx = dx / dd, ny = dy / dd, ov = D * .95 - dd;
+        a.x -= nx * ov / 2; a.y -= ny * ov / 2; b.x += nx * ov / 2; b.y += ny * ov / 2;
+        const rel = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+        if (rel > 0) {
+          a.vx -= rel * nx * .9; a.vy -= rel * ny * .9; b.vx += rel * nx * .9; b.vy += rel * ny * .9;
+          events.push([t, Math.min(.5, rel / 1200), 1.25]);
+        }
+      }
+      for (const d of ds) {
+        const last = d.frames[d.frames.length - 1];
+        if (last) d.dist += Math.hypot(d.x - last.x, d.y - last.y) + Math.abs(d.h - last.h) * .5;
+        d.frames.push({ x: d.x, y: d.y, h: d.h, dist: d.dist });
+      }
+      if (ds.every(d => d.h === 0 && d.vh === 0 && Math.hypot(d.vx, d.vy) < 12)) break;
+    }
+    // 回転：最終的に出目が上を向くように、移動距離に合わせて減速しながら回す
+    for (const d of ds) {
+      const [fx, fy] = ORIENT[d.face];
+      const fz = Math.random() * 50 - 25;
+      const turns = () => (2 + Math.floor(Math.random() * 3)) * 360 * (Math.random() < .5 ? 1 : -1);
+      d.rot = { sx: fx + turns() + Math.random() * 180, sy: fy + turns() + Math.random() * 180, sz: fz + Math.random() * 200 - 100, fx, fy, fz };
+      const total = d.dist || 1;
+      for (const f of d.frames) {
+        const p = Math.min(1, f.dist / total);
+        const e = 1 - Math.pow(1 - p, 1.6);
+        f.rx = d.rot.sx + (fx - d.rot.sx) * e;
+        f.ry = d.rot.sy + (fy - d.rot.sy) * e;
+        f.rz = d.rot.sz + (fz - d.rot.sz) * e;
+      }
+      const last = d.frames[d.frames.length - 1];
+      last.rx = fx; last.ry = fy; last.rz = fz; last.h = 0;
+    }
+    return { ds, events, dur: ds[0].frames.length * dt };
+  }
+
+  // 実行：groups = [{ ids:[id,id], faces:[n,n], area, from }]。終わったら最終位置を返す
+  function roll(groups, onDone) {
+    const sims = groups.map(g => Object.assign({}, g, simulate(g.area, g.from, g.faces)));
+    const dt = 1 / 120;
+    const dur = Math.max(...sims.map(s => s.ds[0].frames.length)) * dt;
+    const evs = sims.flatMap(s => s.events).sort((a, b) => a[0] - b[0]);
+    let ei = 0;
+    const t0 = performance.now();
+    function frame(now) {
+      const t = (now - t0) / 1000;
+      let alive = true;
+      for (const s of sims) s.ds.forEach((d, i) => {
+        const el = document.getElementById(s.ids[i]);
+        if (!el) { alive = false; return; }
+        const f = d.frames[Math.min(d.frames.length - 1, Math.floor(t / dt))];
+        el.style.transform = posTF(f);
+        el.firstElementChild.style.cssText = `transform:translate(${(f.h * .25).toFixed(1)}px,${(f.h * .5).toFixed(1)}px) scale(${(1 + f.h * .006).toFixed(3)});opacity:${Math.max(.25, .55 - f.h * .003).toFixed(2)}`;
+        el.lastElementChild.style.transform = rotTF(f);
+      });
+      while (ei < evs.length && evs[ei][0] <= t) { clack(evs[ei][1], evs[ei][2]); ei++; }
+      if (alive && t < dur) requestAnimationFrame(frame);
+      else onDone(sims.map(s => s.ds.map(d => { const f = d.frames[d.frames.length - 1]; return { x: f.x, y: f.y, h: 0, rx: f.rx, ry: f.ry, rz: f.rz }; })), alive);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // 手の中でカラカラ振る音
+  let shakeTimer = null;
+  function shakeStart() {
+    if (shakeTimer) return;
+    shakeTimer = setInterval(() => { clack(.12 + Math.random() * .1, 1.4); if (Math.random() < .6) setTimeout(() => clack(.1, 1.6), 40); }, 95);
+  }
+  function shakeStop() { clearInterval(shakeTimer); shakeTimer = null; }
+
+  return { SIZE, dieHTML, roll, shakeStart, shakeStop, clack };
+})();
+
 // ---- net.js ----
 // ============================================================
 //  net.js — オンライン対戦（Firebase Realtime Database）
@@ -1413,6 +1587,7 @@ const Narr = {
     setTimeout(() => { const n = box.firstChild; if (n) n.classList.add('out'); setTimeout(() => this.next(), 260); }, it.ms);
   },
   clear() { this.q = []; },
+  dismiss() { this.q = []; const box = $('#narr'); if (box) { box.innerHTML = ''; box.className = ''; } },
 };
 const ZAWA_WORDS = ['ざわ……', 'ざわ……', 'ざわっ', 'ざわ……ざわ……', 'ざわ……'];
 const Zawa = {
@@ -1471,7 +1646,7 @@ function say(p, key) { // CPUのセリフ
 }
 
 // ---------- セッション ----------
-function freshUI() { return { sel: [], pick: null, coverDone: null, dice: {}, ura: {}, betAmt: null, lastViewer: 0, prac: null }; }
+function freshUI() { return { sel: [], pick: null, coverDone: null, dice: {}, diceFinal: {}, diceRolling: false, diceAuto: null, ura: {}, betAmt: null, lastViewer: 0, prac: null }; }
 function cfgFromSettings(seed, names) {
   return {
     seed, names, initMoney: +SET.initMoney, maxRounds: +SET.maxRounds, handTime: +SET.handTime,
@@ -1624,7 +1799,7 @@ function scheduleCpu() {
   let delay;
   switch (S.phase) {
     case 'bet': if (actorOf(S) !== c) return; delay = 1000; break;
-    case 'dice': if (S.first !== c) return; delay = 2700; break;
+    case 'dice': if (S.first !== c || !G.ui.dice[S.round]) return; delay = 1600; break;
     case 'build': if (S.hands[c]) return; delay = 500; break;
     case 'play': case 'final': if (S.turn !== c) return; delay = 700 + Math.random() * 800; break;
     case 'loan': if (S.loanP !== c) return; delay = 2200; break;
@@ -1924,27 +2099,65 @@ function vBet(v) {
     <div class="muted" style="margin-top:10px">支払い：満貫×1／跳満×1.5／倍満×2／三倍満×3／役満×4／ダブル役満×8</div></div>`;
 }
 
+function diceAreas() {
+  const el = $('#tray');
+  const w = el ? el.clientWidth : 340, h = el ? el.clientHeight : 300;
+  return [{ x0: 8, y0: 8, w: w - 16, h: h / 2 - 12 }, { x0: 8, y0: h / 2 + 4, w: w - 16, h: h / 2 - 12 }];
+}
+function throwDice() {
+  if (!G || !G.S || G.S.phase !== 'dice') return;
+  const S = G.S, r = S.round;
+  if (G.ui.dice[r] || G.ui.diceRolling) return;
+  clearTimeout(G.ui.diceAuto); G.ui.diceAuto = null;
+  G.ui.diceRolling = true;
+  Narr.dismiss();
+  const v = viewer();
+  render();
+  const [top, bottom] = diceAreas();
+  const g = G;
+  DieFX.roll([
+    { ids: ['d-t0', 'd-t1'], faces: S.dice[1 - v], area: top, from: 'top' },
+    { ids: ['d-b0', 'd-b1'], faces: S.dice[v], area: bottom, from: 'bottom' },
+  ], finals => {
+    if (G !== g) return;
+    g.ui.diceFinal[r] = { v, pos: finals };
+    g.ui.dice[r] = true; g.ui.diceRolling = false;
+    const d = Math.abs(S.dice[0][0] + S.dice[0][1] - S.dice[1][0] - S.dice[1][1]);
+    if (d <= 2) Zawa.spawn(5);
+    if (screen === 'game' && G.S.phase === 'dice') render();
+    scheduleCpu();
+  });
+}
 function vDice(v) {
-  const S = G.S, rolled = G.ui.dice[S.round];
-  if (!rolled && !G.ui.diceTimer) {
-    G.ui.diceTimer = setTimeout(() => { G.ui.dice[S.round] = true; G.ui.diceTimer = null; if (screen === 'game') render(); }, 1500);
+  const S = G.S, r = S.round, rolled = G.ui.dice[r], rolling = G.ui.diceRolling;
+  if (!rolled && !rolling && !G.ui.diceAuto) {
+    const g = G;
+    G.ui.diceAuto = setTimeout(() => { if (G === g) { g.ui.diceAuto = null; throwDice(); } }, 8000);
   }
-  const face = (p, i) => rolled ? DIE[S.dice[p][i] - 1] : DIE[Math.floor(Math.random() * 6)];
-  const dice = [0, 1].map(p => `<div class="who"><div class="${rolled ? '' : 'rolling'}"><span class="die">${face(p, 0)}</span><span class="die">${face(p, 1)}</span></div>
-    <div class="sum">${rolled ? S.dice[p][0] + S.dice[p][1] : '…'}</div><div class="muted">${esc(nameOf(p))}</div></div>`).join('');
+  const fin = G.ui.diceFinal[r];
+  const top = fin && fin.v === v ? fin.pos[0] : null, bot = fin && fin.v === v ? fin.pos[1] : null;
+  const sum = p => S.dice[p][0] + S.dice[p][1];
+  const label = (p, pos) => `<div class="tlabel ${pos}">${esc(nameOf(p))}${rolled ? `<b>${sum(p)}</b>` : ''}</div>`;
+  const tray = `<div class="tray" id="tray">
+    <div class="tdiv"></div>${label(1 - v, 'top')}${label(v, 'bot')}
+    ${DieFX.dieHTML('d-t0', top && top[0])}${DieFX.dieHTML('d-t1', top && top[1])}
+    ${DieFX.dieHTML('d-b0', bot && bot[0])}${DieFX.dieHTML('d-b1', bot && bot[1])}
+  </div>`;
   let ctl = '';
-  if (rolled) {
-    if (S.first === v && isLocal(v)) {
-      ctl = `<div class="cap" style="margin-top:14px">ドラ表示牌を……めくれっ……！<small>両隣のヤマから1か所</small></div>
-        ${[2, 3].map(w => `<div class="muted">${w === 2 ? '左' : '右'}のヤマ</div><div class="wallrow">${[...Array(17).keys()].map(s => `<button class="stack" data-act="dora" data-w="${w}" data-s="${s}" aria-label="${w === 2 ? '左' : '右'}${s + 1}">${back()}${back()}</button>`).join('')}</div>`).join('')}
-        <div class="muted">上の牌がドラ表示牌、その下が裏ドラ表示牌になる。</div>`;
-    } else ctl = `<p class="narration">${esc(nameOf(S.first))} がドラ表示牌を……選んでいる……</p>`;
-  }
-  return `<div class="panel center"><div class="cap">先攻・後攻</div>
+  if (!rolled && !rolling) {
+    ctl = `<button class="btn black block shakebtn" data-act="throw" data-shake>サイコロを振るっ……！</button>
+      <div class="muted center">長押しで手の中で振り、離すと投げる（8秒で自動）</div>`;
+  } else if (rolling) {
+    ctl = `<div class="center"><span class="narration">転がる……っ！<span class="zawa-in">ざわ……</span></span></div>`;
+  } else if (S.first === v && isLocal(v)) {
+    ctl = `<div class="narration">先攻……${esc(nameOf(S.first))}っ……！</div>
+      <div class="cap" style="margin-top:14px">ドラ表示牌を……めくれっ……！<small>両隣のヤマから1か所</small></div>
+      ${[2, 3].map(w => `<div class="muted">${w === 2 ? '左' : '右'}のヤマ</div><div class="wallrow">${[...Array(17).keys()].map(s => `<button class="stack" data-act="dora" data-w="${w}" data-s="${s}" aria-label="${w === 2 ? '左' : '右'}${s + 1}">${back()}${back()}</button>`).join('')}</div>`).join('')}
+      <div class="muted">上の牌がドラ表示牌、その下が裏ドラ表示牌になる。</div>`;
+  } else ctl = `<div class="narration">先攻……${esc(nameOf(S.first))}っ……！</div><p class="narration">${esc(nameOf(S.first))} がドラ表示牌を……選んでいる……</p>`;
+  return `<div class="panel"><div class="cap">先攻・後攻<small>出目の合計が大きい方が先攻</small></div>
     ${S.carryRound ? `<div class="info">前局は流局。賭け金 <b>${fmt(S.base / 2)}</b> に同額を積み、この局は <b>${fmt(S.base)}</b> ペリカの勝負。</div>` : ''}
-    <div class="dice">${dice}</div>
-    ${rolled ? `<div class="narration">先攻……${esc(nameOf(S.first))}っ……！</div>` : '<div class="muted">サイコロを振っている……</div>'}
-    <div style="text-align:left">${ctl}</div></div>`;
+    ${tray}<div style="text-align:left">${ctl}</div></div>`;
 }
 
 function doraHTML(showUra) {
@@ -2198,6 +2411,7 @@ const ACT = {
     if (G && G.S && G.S.phase !== 'over' && !confirm(G.mode === 'online' ? '対局を中断してタイトルに戻りますか？（後で「対局に復帰」できます）' : '対局を中断してタイトルに戻りますか？')) return;
     leaveGame(); screen = 'title'; render();
   },
+  throw() { throwDice(); },
   uncover() { G.ui.coverDone = coverKey(); render(); },
   betq(el) {
     const { min, max } = betRange(G.S);
@@ -2309,6 +2523,17 @@ function startOnline(code, role) {
 }
 
 // ---------- イベント ----------
+// サイコロ：長押しで振る → 離して投げる
+let shaking = null;
+document.addEventListener('pointerdown', e => {
+  const el = e.target.closest('[data-shake]');
+  if (!el) return;
+  shaking = el; el.classList.add('shaking'); DieFX.shakeStart();
+});
+const endShake = () => { if (!shaking) return; shaking.classList.remove('shaking'); shaking = null; DieFX.shakeStop(); throwDice(); };
+document.addEventListener('pointerup', endShake);
+document.addEventListener('pointercancel', endShake);
+
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;

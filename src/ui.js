@@ -70,6 +70,7 @@ const Narr = {
     setTimeout(() => { const n = box.firstChild; if (n) n.classList.add('out'); setTimeout(() => this.next(), 260); }, it.ms);
   },
   clear() { this.q = []; },
+  dismiss() { this.q = []; const box = $('#narr'); if (box) { box.innerHTML = ''; box.className = ''; } },
 };
 const ZAWA_WORDS = ['ざわ……', 'ざわ……', 'ざわっ', 'ざわ……ざわ……', 'ざわ……'];
 const Zawa = {
@@ -128,7 +129,7 @@ function say(p, key) { // CPUのセリフ
 }
 
 // ---------- セッション ----------
-function freshUI() { return { sel: [], pick: null, coverDone: null, dice: {}, ura: {}, betAmt: null, lastViewer: 0, prac: null }; }
+function freshUI() { return { sel: [], pick: null, coverDone: null, dice: {}, diceFinal: {}, diceRolling: false, diceAuto: null, ura: {}, betAmt: null, lastViewer: 0, prac: null }; }
 function cfgFromSettings(seed, names) {
   return {
     seed, names, initMoney: +SET.initMoney, maxRounds: +SET.maxRounds, handTime: +SET.handTime,
@@ -281,7 +282,7 @@ function scheduleCpu() {
   let delay;
   switch (S.phase) {
     case 'bet': if (actorOf(S) !== c) return; delay = 1000; break;
-    case 'dice': if (S.first !== c) return; delay = 2700; break;
+    case 'dice': if (S.first !== c || !G.ui.dice[S.round]) return; delay = 1600; break;
     case 'build': if (S.hands[c]) return; delay = 500; break;
     case 'play': case 'final': if (S.turn !== c) return; delay = 700 + Math.random() * 800; break;
     case 'loan': if (S.loanP !== c) return; delay = 2200; break;
@@ -581,27 +582,65 @@ function vBet(v) {
     <div class="muted" style="margin-top:10px">支払い：満貫×1／跳満×1.5／倍満×2／三倍満×3／役満×4／ダブル役満×8</div></div>`;
 }
 
+function diceAreas() {
+  const el = $('#tray');
+  const w = el ? el.clientWidth : 340, h = el ? el.clientHeight : 300;
+  return [{ x0: 8, y0: 8, w: w - 16, h: h / 2 - 12 }, { x0: 8, y0: h / 2 + 4, w: w - 16, h: h / 2 - 12 }];
+}
+function throwDice() {
+  if (!G || !G.S || G.S.phase !== 'dice') return;
+  const S = G.S, r = S.round;
+  if (G.ui.dice[r] || G.ui.diceRolling) return;
+  clearTimeout(G.ui.diceAuto); G.ui.diceAuto = null;
+  G.ui.diceRolling = true;
+  Narr.dismiss();
+  const v = viewer();
+  render();
+  const [top, bottom] = diceAreas();
+  const g = G;
+  DieFX.roll([
+    { ids: ['d-t0', 'd-t1'], faces: S.dice[1 - v], area: top, from: 'top' },
+    { ids: ['d-b0', 'd-b1'], faces: S.dice[v], area: bottom, from: 'bottom' },
+  ], finals => {
+    if (G !== g) return;
+    g.ui.diceFinal[r] = { v, pos: finals };
+    g.ui.dice[r] = true; g.ui.diceRolling = false;
+    const d = Math.abs(S.dice[0][0] + S.dice[0][1] - S.dice[1][0] - S.dice[1][1]);
+    if (d <= 2) Zawa.spawn(5);
+    if (screen === 'game' && G.S.phase === 'dice') render();
+    scheduleCpu();
+  });
+}
 function vDice(v) {
-  const S = G.S, rolled = G.ui.dice[S.round];
-  if (!rolled && !G.ui.diceTimer) {
-    G.ui.diceTimer = setTimeout(() => { G.ui.dice[S.round] = true; G.ui.diceTimer = null; if (screen === 'game') render(); }, 1500);
+  const S = G.S, r = S.round, rolled = G.ui.dice[r], rolling = G.ui.diceRolling;
+  if (!rolled && !rolling && !G.ui.diceAuto) {
+    const g = G;
+    G.ui.diceAuto = setTimeout(() => { if (G === g) { g.ui.diceAuto = null; throwDice(); } }, 8000);
   }
-  const face = (p, i) => rolled ? DIE[S.dice[p][i] - 1] : DIE[Math.floor(Math.random() * 6)];
-  const dice = [0, 1].map(p => `<div class="who"><div class="${rolled ? '' : 'rolling'}"><span class="die">${face(p, 0)}</span><span class="die">${face(p, 1)}</span></div>
-    <div class="sum">${rolled ? S.dice[p][0] + S.dice[p][1] : '…'}</div><div class="muted">${esc(nameOf(p))}</div></div>`).join('');
+  const fin = G.ui.diceFinal[r];
+  const top = fin && fin.v === v ? fin.pos[0] : null, bot = fin && fin.v === v ? fin.pos[1] : null;
+  const sum = p => S.dice[p][0] + S.dice[p][1];
+  const label = (p, pos) => `<div class="tlabel ${pos}">${esc(nameOf(p))}${rolled ? `<b>${sum(p)}</b>` : ''}</div>`;
+  const tray = `<div class="tray" id="tray">
+    <div class="tdiv"></div>${label(1 - v, 'top')}${label(v, 'bot')}
+    ${DieFX.dieHTML('d-t0', top && top[0])}${DieFX.dieHTML('d-t1', top && top[1])}
+    ${DieFX.dieHTML('d-b0', bot && bot[0])}${DieFX.dieHTML('d-b1', bot && bot[1])}
+  </div>`;
   let ctl = '';
-  if (rolled) {
-    if (S.first === v && isLocal(v)) {
-      ctl = `<div class="cap" style="margin-top:14px">ドラ表示牌を……めくれっ……！<small>両隣のヤマから1か所</small></div>
-        ${[2, 3].map(w => `<div class="muted">${w === 2 ? '左' : '右'}のヤマ</div><div class="wallrow">${[...Array(17).keys()].map(s => `<button class="stack" data-act="dora" data-w="${w}" data-s="${s}" aria-label="${w === 2 ? '左' : '右'}${s + 1}">${back()}${back()}</button>`).join('')}</div>`).join('')}
-        <div class="muted">上の牌がドラ表示牌、その下が裏ドラ表示牌になる。</div>`;
-    } else ctl = `<p class="narration">${esc(nameOf(S.first))} がドラ表示牌を……選んでいる……</p>`;
-  }
-  return `<div class="panel center"><div class="cap">先攻・後攻</div>
+  if (!rolled && !rolling) {
+    ctl = `<button class="btn black block shakebtn" data-act="throw" data-shake>サイコロを振るっ……！</button>
+      <div class="muted center">長押しで手の中で振り、離すと投げる（8秒で自動）</div>`;
+  } else if (rolling) {
+    ctl = `<div class="center"><span class="narration">転がる……っ！<span class="zawa-in">ざわ……</span></span></div>`;
+  } else if (S.first === v && isLocal(v)) {
+    ctl = `<div class="narration">先攻……${esc(nameOf(S.first))}っ……！</div>
+      <div class="cap" style="margin-top:14px">ドラ表示牌を……めくれっ……！<small>両隣のヤマから1か所</small></div>
+      ${[2, 3].map(w => `<div class="muted">${w === 2 ? '左' : '右'}のヤマ</div><div class="wallrow">${[...Array(17).keys()].map(s => `<button class="stack" data-act="dora" data-w="${w}" data-s="${s}" aria-label="${w === 2 ? '左' : '右'}${s + 1}">${back()}${back()}</button>`).join('')}</div>`).join('')}
+      <div class="muted">上の牌がドラ表示牌、その下が裏ドラ表示牌になる。</div>`;
+  } else ctl = `<div class="narration">先攻……${esc(nameOf(S.first))}っ……！</div><p class="narration">${esc(nameOf(S.first))} がドラ表示牌を……選んでいる……</p>`;
+  return `<div class="panel"><div class="cap">先攻・後攻<small>出目の合計が大きい方が先攻</small></div>
     ${S.carryRound ? `<div class="info">前局は流局。賭け金 <b>${fmt(S.base / 2)}</b> に同額を積み、この局は <b>${fmt(S.base)}</b> ペリカの勝負。</div>` : ''}
-    <div class="dice">${dice}</div>
-    ${rolled ? `<div class="narration">先攻……${esc(nameOf(S.first))}っ……！</div>` : '<div class="muted">サイコロを振っている……</div>'}
-    <div style="text-align:left">${ctl}</div></div>`;
+    ${tray}<div style="text-align:left">${ctl}</div></div>`;
 }
 
 function doraHTML(showUra) {
@@ -855,6 +894,7 @@ const ACT = {
     if (G && G.S && G.S.phase !== 'over' && !confirm(G.mode === 'online' ? '対局を中断してタイトルに戻りますか？（後で「対局に復帰」できます）' : '対局を中断してタイトルに戻りますか？')) return;
     leaveGame(); screen = 'title'; render();
   },
+  throw() { throwDice(); },
   uncover() { G.ui.coverDone = coverKey(); render(); },
   betq(el) {
     const { min, max } = betRange(G.S);
@@ -966,6 +1006,17 @@ function startOnline(code, role) {
 }
 
 // ---------- イベント ----------
+// サイコロ：長押しで振る → 離して投げる
+let shaking = null;
+document.addEventListener('pointerdown', e => {
+  const el = e.target.closest('[data-shake]');
+  if (!el) return;
+  shaking = el; el.classList.add('shaking'); DieFX.shakeStart();
+});
+const endShake = () => { if (!shaking) return; shaking.classList.remove('shaking'); shaking = null; DieFX.shakeStop(); throwDice(); };
+document.addEventListener('pointerup', endShake);
+document.addEventListener('pointercancel', endShake);
+
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
