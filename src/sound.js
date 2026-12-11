@@ -95,14 +95,9 @@ const Sound = (() => {
   function make(name, n, ...args) { bank[name] = []; for (let i = 0; i < n; i++) bank[name].push(toBuf(SFXGen[name](ctx.sampleRate, ...args))); }
   function buildBank() {
     const sr = ctx.sampleRate;
-    make('slap', 8); make('tap', 6); make('die', 8); make('stick', 2); make('topple', 2);
+    make('slap', 10); make('tap', 6); make('dieHit', 10); make('dieClink', 6); make('dieRoll', 10); make('topple', 3);
     make('taiko', 3); make('hyoshigi', 2); make('tick', 3); make('heart', 1);
     bank.bills = [toBuf(SFXGen.bills(sr, 3)), toBuf(SFXGen.bills(sr, 10))];
-    bank.babble = [];
-    // ざわめきは生成に少し時間がかかるので後回し
-    let k = 0;
-    const more = () => { if (k++ < 4) { bank.babble.push(toBuf(SFXGen.babble(sr))); setTimeout(more, 60); } };
-    setTimeout(more, 200);
   }
   const pickBuf = name => { const a = bank[name]; return a && a.length ? a[Math.floor(Math.random() * a.length)] : null; };
   // o: { gain, rate, pan, room(残響量), hall(大きな残響), delay }
@@ -125,10 +120,10 @@ const Sound = (() => {
   const sfx = {
     click() { play('tap', { gain: .35, rate: 1.15 }); },
     select() { play('tap', { gain: .6 }); },
-    slap(strong = false) { play('slap', { gain: strong ? 1 : .85, pan: (Math.random() - .5) * .3 }); },
+    slap(strong = false) { play('slap', { gain: strong ? 1 : .9, pan: (Math.random() - .5) * .3, room: .25 }); },
     boom(peak = 1) { play('taiko', { gain: peak, hall: .5, rate: .97 + Math.random() * .06 }); },
     stinger() { // リーチ：強打＋リーチ棒＋太鼓
-      play('slap', { gain: 1 }); play('stick', { gain: .75, delay: .2 }); play('taiko', { gain: .85, hall: .5, delay: .02 });
+      play('slap', { gain: 1, rate: .93, room: .3 }); play('taiko', { gain: .85, hall: .5, delay: .015 });
     },
     ron() { // 太鼓＋手牌を倒す音
       play('taiko', { gain: 1, hall: .6 }); play('taiko', { gain: .5, hall: .6, delay: .09, rate: .92 });
@@ -140,22 +135,21 @@ const Sound = (() => {
     offer() { play('bills', { index: 0, gain: .7 }); },
     tick() { play('tick', { gain: .8, room: .1 }); },
     heart(peak = .6) { play('heart', { gain: peak + .3, room: .1 }); },
-    zawa(n = 3) {
-      if (!bank.babble || !bank.babble.length) return;
-      play('babble', { gain: .45 + Math.min(n, 8) * .05, rate: .92 + Math.random() * .16, pan: (Math.random() - .5) * 1.2, room: .2, hall: .5 });
-    },
-    warp() { // ぐにゃあ：BGM そのものの音程を揺らし、ざわめきを引き伸ばす
+    zawa() { /* ざわめきの音はなし（文字だけ） */ },
+    warp() { // ぐにゃあ：BGM そのものの音程を揺らし、太鼓を鈍く鳴らす
       if (!ok()) return;
       const t = now();
       warpLfo.gain.cancelScheduledValues(t);
       warpLfo.gain.setValueAtTime(0, t); warpLfo.gain.linearRampToValueAtTime(0.012, t + .5); warpLfo.gain.linearRampToValueAtTime(0, t + 2.3);
       play('taiko', { gain: .7, hall: .6, rate: .7 });
-      const b = play('babble', { gain: .5, hall: .6, rate: .7 });
-      if (b) b.playbackRate.linearRampToValueAtTime(.35, t + 2.2);
     },
-    swish() { play('tap', { gain: .55 }); play('slap', { gain: .35, delay: .05 }); },
+    swish() { play('tap', { gain: .5 }); play('slap', { gain: .4, delay: .04, room: .2 }); },
   };
-  function clack(vol, pitch = 1) { play('die', { gain: Math.min(1, vol * 1.8), rate: pitch * (.95 + Math.random() * .1), room: .25 }); }
+  // サイコロ：kind = hit（トレー）/ clink（サイコロ同士）/ roll（転がり）
+  function clack(vol, kind = 'hit') {
+    const name = kind === 'clink' ? 'dieClink' : kind === 'roll' ? 'dieRoll' : 'dieHit';
+    play(name, { gain: Math.min(1, vol * 2), rate: .94 + Math.random() * .12, pan: (Math.random() - .5) * .5, room: .3 });
+  }
 
   // ---------- BGM（シーケンサ） ----------
   const BGM = { mode: 'none', layer: null, step: 0, next: 0, timer: null, rise: 0 };

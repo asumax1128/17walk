@@ -49,6 +49,33 @@ const SFXGen = (() => {
       a *= k;
     }
   }
+  // RBJ biquad 係数
+  function biq(type, f, q, sr) {
+    const w = TAU * Math.min(f, sr * 0.45) / sr, c = Math.cos(w), sn = Math.sin(w), al = sn / (2 * q);
+    let b0, b1, b2;
+    if (type === 'lp') { b0 = (1 - c) / 2; b1 = 1 - c; b2 = (1 - c) / 2; }
+    else if (type === 'hp') { b0 = (1 + c) / 2; b1 = -(1 + c); b2 = (1 + c) / 2; }
+    else { b0 = al; b1 = 0; b2 = -al; }
+    const a0 = 1 + al;
+    return [b0 / a0, b1 / a0, b2 / a0, -2 * c / a0, (1 - al) / a0];
+  }
+  // 衝撃音：減衰するノイズをフィルタ（直列）に通して足す。実物の打撃音に近い濁りが出る
+  function hit(d, sr, t0, amp, decay, filters) {
+    const i0 = Math.round(t0 * sr), n = Math.min(d.length - i0, Math.round((decay * 9 + 0.01) * sr));
+    const k = Math.exp(-1 / (decay * sr));
+    const cs = filters.map(([ty, f, q]) => biq(ty, f, q, sr)), st = filters.map(() => [0, 0, 0, 0]);
+    let a = amp;
+    for (let i = 0; i < n; i++) {
+      let x = (R() * 2 - 1) * a;
+      for (let j = 0; j < cs.length; j++) {
+        const [b0, b1, b2, a1, a2] = cs[j], z = st[j];
+        const y = b0 * x + b1 * z[0] + b2 * z[1] - a1 * z[2] - a2 * z[3];
+        z[1] = z[0]; z[0] = x; z[3] = z[2]; z[2] = y; x = y;
+      }
+      d[i0 + i] += x;
+      a *= k;
+    }
+  }
   function norm(d, peak) {
     let m = 0;
     for (let i = 0; i < d.length; i++) m = Math.max(m, Math.abs(d[i]));
@@ -73,57 +100,59 @@ const SFXGen = (() => {
   }
 
   const gen = {
-    // 打牌「タンッ」：牌の角が当たる→卓の鈍い響き→小さく跳ねて落ち着く
+    // 打牌「バシッ」：牌の角が卓に叩きつけられる鋭いクラック＋卓の短い「バン」。響きはほとんど残らない
     slap(sr, s = 1) {
-      const d = arr(sr, 0.32);
-      burst(d, sr, 0, 0.0025, 0.6, 0.97, 0.95);                         // 打撃の瞬間
-      burst(d, sr, 0, 0.009, 0.3, 0.5, 0.55);                            // 中域のノック
-      modes(d, sr, 0, tileModes(jit(2750, 0.12)), 0.2);                  // 牌の鳴り
-      modes(d, sr, 0, [[jit(1050, 0.15), 0.018, 1], [jit(1650, 0.1), 0.012, 0.5]], 0.15); // 牌の胴
-      thump(d, sr, 0, 290, jit(165, 0.12), 0.05, 0.55);                  // 卓の響き
-      modes(d, sr, 0, [[jit(330, 0.1), 0.028, 1], [jit(520, 0.1), 0.02, 0.5]], 0.12);
-      burst(d, sr, 0, 0.035, 0.14, 0, 0.12);                             // フェルトの擦れ
-      const tb = 0.016 + R() * 0.016;                                    // 跳ね返り
-      burst(d, sr, tb, 0.0018, 0.2, 0.97, 0.95);
-      modes(d, sr, tb, tileModes(jit(2850, 0.1)), 0.06);
-      thump(d, sr, tb, 250, 175, 0.03, 0.13);
-      if (R() < 0.6) burst(d, sr, tb + 0.012, 0.06, 0.03, 0, 0.2);       // わずかに滑る
-      return norm(d, 0.92 * s);
+      const d = arr(sr, 0.2);
+      hit(d, sr, 0, 5, 0.0024, [['hp', 1500, 0.7], ['bp', jit(3000, 0.15), 0.8]]);   // 鋭いクラック
+      hit(d, sr, 0, 2.5, 0.0011, [['hp', 6000, 0.7]]);                               // 最高域の「シッ」
+      hit(d, sr, 0, 6, 0.007, [['bp', jit(1500, 0.15), 1.6]]);                       // 牌の硬い鳴り（濁った短音）
+      hit(d, sr, 0.0004, 30, 0.02, [['lp', 900, 0.7], ['bp', jit(240, 0.15), 2.2]]);  // 卓の「バン」
+      hit(d, sr, 0.0008, 40, 0.035, [['lp', 350, 0.7], ['bp', jit(115, 0.1), 1.6]]);  // 低い胴鳴り
+      if (R() < 0.5) hit(d, sr, 0.01 + R() * 0.012, 0.8, 0.0012, [['bp', jit(3300, 0.1), 1]]); // 牌がわずかにカタつく
+      return norm(d, 0.95 * s);
     },
     // 牌同士が触れる「カチッ」
     tap(sr, s = 1) {
-      const d = arr(sr, 0.12);
-      burst(d, sr, 0, 0.0012, 0.5, 0.97, 1);
-      modes(d, sr, 0, tileModes(jit(3400, 0.1)).map(m => [m[0], m[1] * 0.6, m[2]]), 0.16);
-      modes(d, sr, 0.0005, tileModes(jit(3900, 0.1)).map(m => [m[0], m[1] * 0.5, m[2]]), 0.1);
-      modes(d, sr, 0, [[jit(700, 0.1), 0.008, 1]], 0.05);
-      return norm(d, 0.7 * s);
+      const d = arr(sr, 0.06);
+      hit(d, sr, 0, 5, 0.0014, [['hp', 2000, 0.7], ['bp', jit(4200, 0.1), 1.2]]);
+      hit(d, sr, 0, 4, 0.004, [['bp', jit(1900, 0.1), 3]]);
+      return norm(d, 0.6 * s);
     },
-    // 手牌を倒す「パタパタッ」（13枚）
+    // 手牌を倒す「バラララッ」（13枚）
     topple(sr) {
-      const d = arr(sr, 0.55);
+      const d = arr(sr, 0.45);
       let t = 0;
       for (let i = 0; i < 13; i++) {
-        const a = 0.5 + R() * 0.5;
-        burst(d, sr, t, 0.0015, 0.35 * a, 0.97, 0.95);
-        modes(d, sr, t, tileModes(jit(3000, 0.12)).map(m => [m[0], m[1] * 0.7, m[2]]), 0.09 * a);
-        thump(d, sr, t, 260, jit(190, 0.1), 0.03, 0.22 * a);
-        if (R() < 0.5) modes(d, sr, t + 0.003, tileModes(jit(3600, 0.1)).map(m => [m[0], m[1] * 0.5, m[2]]), 0.04 * a);
-        t += 0.011 + R() * 0.014;
+        const a = 0.55 + R() * 0.45;
+        hit(d, sr, t, 4 * a, 0.0018, [['hp', 1500, 0.7], ['bp', jit(3300, 0.15), 0.9]]);
+        hit(d, sr, t, 3 * a, 0.006, [['bp', jit(1700, 0.15), 1.8]]);
+        hit(d, sr, t, 14 * a, 0.014, [['lp', 900, 0.7], ['bp', jit(260, 0.15), 2]]);
+        t += 0.012 + R() * 0.012;
       }
-      burst(d, sr, 0, 0.25, 0.04, 0, 0.15);
       return norm(d, 0.9);
     },
-    // リーチ棒（細いプラスチックの棒）を置く「カラン」
-    stick(sr) {
-      const d = arr(sr, 0.3);
-      const m = [[jit(1950, 0.08), 0.05, 1], [jit(1950 * 2.76, 0.05), 0.03, 0.6], [jit(1950 * 5.4, 0.05), 0.016, 0.35], [jit(1950 * 8.9, 0.05), 0.01, 0.2]];
-      [[0, 1], [0.042, 0.45], [0.071, 0.25], [0.091, 0.12]].forEach(([t, a]) => {
-        burst(d, sr, t, 0.0012, 0.4 * a, 0.97, 1);
-        modes(d, sr, t, m, 0.2 * a);
-        thump(d, sr, t, 300, 210, 0.02, 0.15 * a);
-      });
-      return norm(d, 0.7);
+    // サイコロが木のトレーに当たる「コッ」
+    dieHit(sr) {
+      const d = arr(sr, 0.08);
+      hit(d, sr, 0, 5, 0.0012, [['hp', 2500, 0.7], ['bp', jit(5000, 0.15), 1]]);
+      hit(d, sr, 0, 1.2, 0.006, [['bp', jit(6800, 0.08), 9]]);
+      hit(d, sr, 0, 10, 0.014, [['lp', 2500, 0.7], ['bp', jit(850, 0.15), 4]]);
+      return norm(d, 0.8);
+    },
+    // サイコロ同士がぶつかる「カチッ」
+    dieClink(sr) {
+      const d = arr(sr, 0.06);
+      hit(d, sr, 0, 5, 0.0009, [['hp', 3000, 0.7], ['bp', jit(6500, 0.1), 1.4]]);
+      hit(d, sr, 0, 1.5, 0.008, [['bp', jit(7800, 0.06), 14]]);
+      hit(d, sr, 0, 1.2, 0.006, [['bp', jit(5300, 0.06), 11]]);
+      return norm(d, 0.75);
+    },
+    // 転がるときの軽い「コロ」
+    dieRoll(sr) {
+      const d = arr(sr, 0.04);
+      hit(d, sr, 0, 3, 0.0008, [['hp', 2000, 0.7], ['bp', jit(3800, 0.2), 1]]);
+      hit(d, sr, 0, 6, 0.007, [['lp', 2000, 0.7], ['bp', jit(950, 0.2), 4]]);
+      return norm(d, 0.5);
     },
     // 和太鼓「ドンッ」（膜の振動は打った直後に音程が少し高い）
     taiko(sr, s = 1) {
@@ -171,55 +200,6 @@ const SFXGen = (() => {
       thump(d, sr, 0, 75, 46, 0.075, 0.9, 0.04); burst(d, sr, 0, 0.03, 0.08, 0, 0.05);
       thump(d, sr, 0.19, 68, 42, 0.085, 0.65, 0.04); burst(d, sr, 0.19, 0.03, 0.06, 0, 0.05);
       return norm(d, 0.8);
-    },
-    // サイコロがトレーに当たる音
-    die(sr) {
-      const d = arr(sr, 0.1);
-      burst(d, sr, 0, 0.001, 0.45, 0.97, 1);
-      modes(d, sr, 0, tileModes(jit(4300, 0.15)).map(m => [m[0], m[1] * 0.5, m[2]]), 0.15);
-      thump(d, sr, 0, 430, 330, 0.014, 0.18);
-      return norm(d, 0.7);
-    },
-    // ざわ……（大勢の小声のざわめき：声帯の振動＋息を、母音の共鳴で整える）
-    babble(sr, dur = 2.4, voices = 9) {
-      const d = arr(sr, dur);
-      const V = [[730, 1090, 2440], [270, 2290, 3010], [300, 870, 2240], [530, 1840, 2480], [570, 840, 2410]];
-      const coef = (f, bw) => { const w = TAU * f / sr, q = f / bw, al = Math.sin(w) / (2 * q), a0 = 1 + al; return [al / a0, -al / a0, -2 * Math.cos(w) / a0, (1 - al) / a0]; };
-      for (let v = 0; v < voices; v++) {
-        const f0 = R() < 0.6 ? 95 + R() * 50 : 170 + R() * 60;
-        const gain = 0.4 + R() * 0.6, breath = 0.45 + R() * 0.35;
-        const st = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
-        let t = R() * 0.3, ph = 0;
-        while (t < dur - 0.1) {
-          const syl = 0.08 + R() * 0.12, vw = V[Math.floor(R() * V.length)];
-          const cs = vw.map((f, i) => coef(jit(f, 0.08), [90, 130, 180][i]));
-          const fric = R() < 0.4, i0 = Math.round(t * sr), n = Math.round(syl * sr);
-          const fv = f0 * (1 + (R() - 0.5) * 0.15);
-          for (let i = 0; i < n && i0 + i < d.length; i++) {
-            const tt = i / n;
-            const e = Math.sin(Math.PI * Math.min(1, tt * 1.4)) ** 2;
-            ph += fv * (1 - 0.08 * tt) / sr; if (ph >= 1) ph -= 1;
-            const glot = ph < 0.4 ? Math.sin(Math.PI * ph / 0.4) ** 2 - 0.3 : -0.3;
-            let x = (glot * (1 - breath) + (R() * 2 - 1) * breath * 0.7) * e;
-            let y = 0;
-            for (let k = 0; k < 3; k++) {
-              const [b0, b2, a1, a2] = cs[k], s2 = st[k];
-              const out = b0 * x + b2 * s2[1] - a1 * s2[2] - a2 * s2[3];
-              s2[1] = s2[0]; s2[0] = x; s2[3] = s2[2]; s2[2] = out;
-              y += out * [1, 0.6, 0.3][k];
-            }
-            if (fric && tt < 0.18) y += (R() * 2 - 1) * 0.05 * (1 - tt / 0.18);
-            d[i0 + i] += y * gain;
-          }
-          t += syl + 0.02 + R() * 0.09;
-        }
-      }
-      // 遠くから聞こえるように少しこもらせる
-      let y = 0;
-      for (let i = 0; i < d.length; i++) { y += 0.35 * (d[i] - y); d[i] = y; }
-      const fade = Math.round(0.25 * sr);
-      for (let i = 0; i < fade; i++) { d[i] *= i / fade; d[d.length - 1 - i] *= i / fade; }
-      return norm(d, 0.6);
     },
   };
   return gen;

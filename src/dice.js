@@ -26,7 +26,7 @@ const DieFX = (() => {
   const rotTF = s => `rotateZ(${s.rz.toFixed(1)}deg) rotateX(${s.rx.toFixed(1)}deg) rotateY(${s.ry.toFixed(1)}deg)`;
 
   // ---------- 音（WebAudio でカラカラ鳴らす） ----------
-  const clack = (vol, pitch) => Sound.clack(vol, pitch);
+  const clack = (vol, kind) => Sound.clack(vol, kind);
 
   // ---------- 物理シミュレーション ----------
   // area: {x0,y0,w,h}（その中を転がる）、2個のサイコロを同時に投げる
@@ -53,17 +53,22 @@ const DieFX = (() => {
         d.vh -= G * dt; d.h += d.vh * dt;
         if (d.h <= 0) {
           d.h = 0;
-          if (Math.abs(d.vh) > 140) { events.push([t, Math.min(1, Math.abs(d.vh) / 900) * .5, 1]); d.vh = -d.vh * .42; d.vx *= .86; d.vy *= .86; }
+          if (Math.abs(d.vh) > 140) { events.push([t, Math.min(1, Math.abs(d.vh) / 900) * .5, 'hit']); d.vh = -d.vh * .42; d.vx *= .86; d.vy *= .86; }
           else d.vh = 0;
+        }
+        if (d.h === 0) {
+          const sp = Math.hypot(d.vx, d.vy);
+          d.roll = (d.roll || 0) + sp * dt;
+          if (sp > 50 && d.roll > D * 0.55) { d.roll = 0; events.push([t, Math.min(.35, sp / 1600), 'roll']); }
         }
         const fr = d.h > 0 ? .999 : .984;
         d.vx *= fr; d.vy *= fr;
         d.x += d.vx * dt; d.y += d.vy * dt;
         const L = area.x0, R = area.x0 + area.w - D, T = area.y0, B = area.y0 + area.h - D;
-        if (d.x < L) { d.x = L; if (Math.abs(d.vx) > 40) events.push([t, Math.abs(d.vx) / 2000, .8]); d.vx = Math.abs(d.vx) * .55; }
-        if (d.x > R) { d.x = R; if (Math.abs(d.vx) > 40) events.push([t, Math.abs(d.vx) / 2000, .8]); d.vx = -Math.abs(d.vx) * .55; }
-        if (d.y < T) { d.y = T; if (Math.abs(d.vy) > 40) events.push([t, Math.abs(d.vy) / 2000, .8]); d.vy = Math.abs(d.vy) * .55; }
-        if (d.y > B) { d.y = B; if (Math.abs(d.vy) > 40) events.push([t, Math.abs(d.vy) / 2000, .8]); d.vy = -Math.abs(d.vy) * .55; }
+        if (d.x < L) { d.x = L; if (Math.abs(d.vx) > 40) events.push([t, Math.abs(d.vx) / 2000, 'hit']); d.vx = Math.abs(d.vx) * .55; }
+        if (d.x > R) { d.x = R; if (Math.abs(d.vx) > 40) events.push([t, Math.abs(d.vx) / 2000, 'hit']); d.vx = -Math.abs(d.vx) * .55; }
+        if (d.y < T) { d.y = T; if (Math.abs(d.vy) > 40) events.push([t, Math.abs(d.vy) / 2000, 'hit']); d.vy = Math.abs(d.vy) * .55; }
+        if (d.y > B) { d.y = B; if (Math.abs(d.vy) > 40) events.push([t, Math.abs(d.vy) / 2000, 'hit']); d.vy = -Math.abs(d.vy) * .55; }
       }
       // サイコロ同士の衝突
       const [a, b] = ds;
@@ -74,7 +79,7 @@ const DieFX = (() => {
         const rel = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
         if (rel > 0) {
           a.vx -= rel * nx * .9; a.vy -= rel * ny * .9; b.vx += rel * nx * .9; b.vy += rel * ny * .9;
-          events.push([t, Math.min(.5, rel / 1200), 1.25]);
+          events.push([t, Math.min(.5, rel / 1200), 'clink']);
         }
       }
       for (const d of ds) {
@@ -134,7 +139,7 @@ const DieFX = (() => {
   let shakeTimer = null;
   function shakeStart() {
     if (shakeTimer) return;
-    shakeTimer = setInterval(() => { clack(.12 + Math.random() * .1, 1.4); if (Math.random() < .6) setTimeout(() => clack(.1, 1.6), 40); }, 95);
+    shakeTimer = setInterval(() => { clack(.12 + Math.random() * .1, 'clink'); if (Math.random() < .6) setTimeout(() => clack(.1, Math.random() < .5 ? 'clink' : 'roll'), 40); }, 95);
   }
   function shakeStop() { clearInterval(shakeTimer); shakeTimer = null; }
 

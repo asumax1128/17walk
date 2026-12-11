@@ -91,6 +91,6 @@ node tests/sim.js strong,mid 10    # CPU同士で10試合
 ## サウンド・フォント
 
 - BGM・効果音は音源ファイルを使わず、WebAudio でその場で合成している（`src/sound.js`）。タイトル／対局中／緊迫（リーチ中・最終打・残り時間わずか）で曲調が変わる。
-- 効果音（打牌・リーチ棒・手牌を倒す音・和太鼓・拍子木・紙幣・ざわめき）は、物の固有振動をまねて波形を合成している（`src/sfxgen.js`）。
+- 効果音（打牌の「バシッ」・手牌を倒す音・サイコロ・和太鼓・拍子木・紙幣）は、ノイズを衝撃音のフィルタに通して合成している。「ざわ…」は文字演出のみで音はなし（`src/sfxgen.js`）。
 - 画面上部の ♪ ボタンで全体をミュートできる。
 - 台詞はアンチック体（かな＝明朝／漢字＝ゴシック）。かなは Zen Old Mincho（SIL Open Font License 1.1）をかなだけに絞って `src/fonts/` に同梱し、ビルド時に埋め込む。ほかに Google Fonts の Kaisei Tokumin・Zen Kaku Gothic New・Yuji Boku・Dela Gothic One を使用。
