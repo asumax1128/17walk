@@ -1242,15 +1242,245 @@ const TILE_SVG = (() => {
   return out;
 })();
 
+// ---- sfxgen.js ----
+// ============================================================
+//  sfxgen.js — 効果音の波形生成（物理モデル風・音源ファイル不要）
+//  牌や太鼓の「固有振動（モード）」を減衰する正弦波の和で作り、
+//  打撃の瞬間のノイズ・卓（フェルト）の鈍い響き・跳ね返りを重ねる。
+//  ここは AudioContext に依存しない（Node でも動く）。
+// ============================================================
+'use strict';
+
+const SFXGen = (() => {
+  const TAU = Math.PI * 2;
+  const R = Math.random;
+  const jit = (v, p) => v * (1 + (R() * 2 - 1) * p);
+  const arr = (sr, dur) => new Float32Array(Math.ceil(sr * dur));
+
+  // 減衰正弦波の束（[周波数, 減衰時間(秒), 振幅]）
+  function modes(d, sr, t0, list, amp, pitchEnv) {
+    const i0 = Math.round(t0 * sr);
+    for (const [f, dec, g] of list) {
+      if (f >= sr * 0.45) continue;
+      const k = Math.exp(-1 / (dec * sr));
+      let a = g * amp, ph = R() * TAU;
+      for (let i = i0; i < d.length && a > 1e-5; i++) {
+        const ff = pitchEnv ? f * pitchEnv((i - i0) / sr) : f;
+        ph += TAU * ff / sr;
+        d[i] += a * Math.sin(ph);
+        a *= k;
+      }
+    }
+  }
+  // 打撃のノイズ（lp:1=素通し〜0に近いほどこもる, hp:0〜1 高域強調）
+  function burst(d, sr, t0, dur, amp, hp = 0, lp = 1) {
+    const i0 = Math.round(t0 * sr), n = Math.max(1, Math.round(dur * sr));
+    const k = Math.exp(-6 / n);
+    let y = 0, prev = 0, a = amp;
+    for (let i = 0; i < n && i0 + i < d.length; i++) {
+      y += lp * ((R() * 2 - 1) - y);
+      const h = y - prev * hp; prev = y;
+      d[i0 + i] += a * h; a *= k;
+    }
+  }
+  // 音程が少し下がる鈍い響き（卓・胴鳴り）
+  function thump(d, sr, t0, fStart, fEnd, dec, amp, glide = 0.025) {
+    const i0 = Math.round(t0 * sr), k = Math.exp(-1 / (dec * sr)), att = 0.0007 * sr;
+    let ph = 0, a = amp;
+    for (let i = i0; i < d.length && a > 1e-5; i++) {
+      const t = (i - i0) / sr;
+      ph += TAU * (fEnd + (fStart - fEnd) * Math.exp(-t / glide)) / sr;
+      d[i] += a * Math.sin(ph) * Math.min(1, (i - i0) / att);
+      a *= k;
+    }
+  }
+  function norm(d, peak) {
+    let m = 0;
+    for (let i = 0; i < d.length; i++) m = Math.max(m, Math.abs(d[i]));
+    if (m > 0) for (let i = 0; i < d.length; i++) d[i] *= peak / m;
+    // 末尾のプチノイズ防止
+    const f = Math.min(d.length, 256);
+    for (let i = 0; i < f; i++) d[d.length - 1 - i] *= i / f;
+    return d;
+  }
+
+  // 麻雀牌（樹脂の小さな塊）の固有振動
+  function tileModes(base) {
+    const ratio = [1, 1.47, 2.03, 2.61, 3.38, 4.12, 5.05];
+    const dec = [0.032, 0.022, 0.016, 0.012, 0.009, 0.007, 0.005];
+    const g = [1, 0.72, 0.52, 0.38, 0.27, 0.18, 0.1];
+    const out = [];
+    ratio.forEach((r, i) => {
+      const f = jit(base * r, 0.015), dd = jit(dec[i], 0.15) * 0.65, gg = jit(g[i], 0.2);
+      out.push([f, dd, gg], [f * jit(1.008, 0.003), dd * 0.8, gg * 0.55]);   // わずかにずれた双子の振動でうなりを作る
+    });
+    return out;
+  }
+
+  const gen = {
+    // 打牌「タンッ」：牌の角が当たる→卓の鈍い響き→小さく跳ねて落ち着く
+    slap(sr, s = 1) {
+      const d = arr(sr, 0.32);
+      burst(d, sr, 0, 0.0025, 0.6, 0.97, 0.95);                         // 打撃の瞬間
+      burst(d, sr, 0, 0.009, 0.3, 0.5, 0.55);                            // 中域のノック
+      modes(d, sr, 0, tileModes(jit(2750, 0.12)), 0.2);                  // 牌の鳴り
+      modes(d, sr, 0, [[jit(1050, 0.15), 0.018, 1], [jit(1650, 0.1), 0.012, 0.5]], 0.15); // 牌の胴
+      thump(d, sr, 0, 290, jit(165, 0.12), 0.05, 0.55);                  // 卓の響き
+      modes(d, sr, 0, [[jit(330, 0.1), 0.028, 1], [jit(520, 0.1), 0.02, 0.5]], 0.12);
+      burst(d, sr, 0, 0.035, 0.14, 0, 0.12);                             // フェルトの擦れ
+      const tb = 0.016 + R() * 0.016;                                    // 跳ね返り
+      burst(d, sr, tb, 0.0018, 0.2, 0.97, 0.95);
+      modes(d, sr, tb, tileModes(jit(2850, 0.1)), 0.06);
+      thump(d, sr, tb, 250, 175, 0.03, 0.13);
+      if (R() < 0.6) burst(d, sr, tb + 0.012, 0.06, 0.03, 0, 0.2);       // わずかに滑る
+      return norm(d, 0.92 * s);
+    },
+    // 牌同士が触れる「カチッ」
+    tap(sr, s = 1) {
+      const d = arr(sr, 0.12);
+      burst(d, sr, 0, 0.0012, 0.5, 0.97, 1);
+      modes(d, sr, 0, tileModes(jit(3400, 0.1)).map(m => [m[0], m[1] * 0.6, m[2]]), 0.16);
+      modes(d, sr, 0.0005, tileModes(jit(3900, 0.1)).map(m => [m[0], m[1] * 0.5, m[2]]), 0.1);
+      modes(d, sr, 0, [[jit(700, 0.1), 0.008, 1]], 0.05);
+      return norm(d, 0.7 * s);
+    },
+    // 手牌を倒す「パタパタッ」（13枚）
+    topple(sr) {
+      const d = arr(sr, 0.55);
+      let t = 0;
+      for (let i = 0; i < 13; i++) {
+        const a = 0.5 + R() * 0.5;
+        burst(d, sr, t, 0.0015, 0.35 * a, 0.97, 0.95);
+        modes(d, sr, t, tileModes(jit(3000, 0.12)).map(m => [m[0], m[1] * 0.7, m[2]]), 0.09 * a);
+        thump(d, sr, t, 260, jit(190, 0.1), 0.03, 0.22 * a);
+        if (R() < 0.5) modes(d, sr, t + 0.003, tileModes(jit(3600, 0.1)).map(m => [m[0], m[1] * 0.5, m[2]]), 0.04 * a);
+        t += 0.011 + R() * 0.014;
+      }
+      burst(d, sr, 0, 0.25, 0.04, 0, 0.15);
+      return norm(d, 0.9);
+    },
+    // リーチ棒（細いプラスチックの棒）を置く「カラン」
+    stick(sr) {
+      const d = arr(sr, 0.3);
+      const m = [[jit(1950, 0.08), 0.05, 1], [jit(1950 * 2.76, 0.05), 0.03, 0.6], [jit(1950 * 5.4, 0.05), 0.016, 0.35], [jit(1950 * 8.9, 0.05), 0.01, 0.2]];
+      [[0, 1], [0.042, 0.45], [0.071, 0.25], [0.091, 0.12]].forEach(([t, a]) => {
+        burst(d, sr, t, 0.0012, 0.4 * a, 0.97, 1);
+        modes(d, sr, t, m, 0.2 * a);
+        thump(d, sr, t, 300, 210, 0.02, 0.15 * a);
+      });
+      return norm(d, 0.7);
+    },
+    // 和太鼓「ドンッ」（膜の振動は打った直後に音程が少し高い）
+    taiko(sr, s = 1) {
+      const d = arr(sr, 2.0);
+      const f0 = jit(70, 0.06);
+      const env = t => 1 + 0.22 * Math.exp(-t / 0.045);
+      modes(d, sr, 0, [[f0, 0.62, 1], [f0 * 1.59, 0.32, 0.42], [f0 * 2.14, 0.24, 0.3], [f0 * 2.3, 0.2, 0.2], [f0 * 2.65, 0.15, 0.14], [f0 * 2.92, 0.12, 0.1]], 0.6, env);
+      burst(d, sr, 0, 0.018, 0.45, 0, 0.3);                              // バチの当たり
+      burst(d, sr, 0, 0.01, 0.2, 0.6, 0.5);
+      burst(d, sr, 0, 0.004, 0.18, 0.9, 1);
+      modes(d, sr, 0, [[jit(185, 0.05), 0.12, 1], [jit(410, 0.05), 0.06, 0.4]], 0.12); // 胴鳴り
+      return norm(d, 0.95 * s);
+    },
+    // 拍子木「カーン」（堅い木を2本打ち合わせる）
+    hyoshigi(sr) {
+      const d = arr(sr, 0.7);
+      const block = b => [[b, 0.12, 1], [b * 2.57, 0.065, 0.55], [b * 4.62, 0.035, 0.3], [b * 6.8, 0.02, 0.15]];
+      burst(d, sr, 0, 0.002, 0.5, 0.95, 1);
+      modes(d, sr, 0, block(jit(1150, 0.04)), 0.35);
+      modes(d, sr, 0.0015, block(jit(1260, 0.04)), 0.28);
+      return norm(d, 0.85);
+    },
+    // ペリカ（紙幣）を数える「パラパラ」
+    bills(sr, n = 8) {
+      const d = arr(sr, 0.12 + n * 0.075);
+      let t = 0;
+      for (let i = 0; i < n; i++) {
+        burst(d, sr, t, 0.035, 0.22, 0.6, 0.55);
+        for (let k = 0; k < 25; k++) { const tt = t + R() * 0.03; burst(d, sr, tt, 0.0006, 0.12 * R(), 0.9, 1); }
+        thump(d, sr, t, 420, 300, 0.012, 0.05);
+        t += 0.055 + R() * 0.035;
+      }
+      return norm(d, 0.55);
+    },
+    // 時計の秒針「チッ」
+    tick(sr) {
+      const d = arr(sr, 0.06);
+      burst(d, sr, 0, 0.001, 0.4, 0.95, 1);
+      modes(d, sr, 0, [[jit(3900, 0.03), 0.006, 1], [jit(6100, 0.03), 0.004, 0.6], [jit(8600, 0.03), 0.003, 0.4]], 0.3);
+      return norm(d, 0.45);
+    },
+    // 心臓「ドクン」
+    heart(sr) {
+      const d = arr(sr, 0.6);
+      thump(d, sr, 0, 75, 46, 0.075, 0.9, 0.04); burst(d, sr, 0, 0.03, 0.08, 0, 0.05);
+      thump(d, sr, 0.19, 68, 42, 0.085, 0.65, 0.04); burst(d, sr, 0.19, 0.03, 0.06, 0, 0.05);
+      return norm(d, 0.8);
+    },
+    // サイコロがトレーに当たる音
+    die(sr) {
+      const d = arr(sr, 0.1);
+      burst(d, sr, 0, 0.001, 0.45, 0.97, 1);
+      modes(d, sr, 0, tileModes(jit(4300, 0.15)).map(m => [m[0], m[1] * 0.5, m[2]]), 0.15);
+      thump(d, sr, 0, 430, 330, 0.014, 0.18);
+      return norm(d, 0.7);
+    },
+    // ざわ……（大勢の小声のざわめき：声帯の振動＋息を、母音の共鳴で整える）
+    babble(sr, dur = 2.4, voices = 9) {
+      const d = arr(sr, dur);
+      const V = [[730, 1090, 2440], [270, 2290, 3010], [300, 870, 2240], [530, 1840, 2480], [570, 840, 2410]];
+      const coef = (f, bw) => { const w = TAU * f / sr, q = f / bw, al = Math.sin(w) / (2 * q), a0 = 1 + al; return [al / a0, -al / a0, -2 * Math.cos(w) / a0, (1 - al) / a0]; };
+      for (let v = 0; v < voices; v++) {
+        const f0 = R() < 0.6 ? 95 + R() * 50 : 170 + R() * 60;
+        const gain = 0.4 + R() * 0.6, breath = 0.45 + R() * 0.35;
+        const st = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+        let t = R() * 0.3, ph = 0;
+        while (t < dur - 0.1) {
+          const syl = 0.08 + R() * 0.12, vw = V[Math.floor(R() * V.length)];
+          const cs = vw.map((f, i) => coef(jit(f, 0.08), [90, 130, 180][i]));
+          const fric = R() < 0.4, i0 = Math.round(t * sr), n = Math.round(syl * sr);
+          const fv = f0 * (1 + (R() - 0.5) * 0.15);
+          for (let i = 0; i < n && i0 + i < d.length; i++) {
+            const tt = i / n;
+            const e = Math.sin(Math.PI * Math.min(1, tt * 1.4)) ** 2;
+            ph += fv * (1 - 0.08 * tt) / sr; if (ph >= 1) ph -= 1;
+            const glot = ph < 0.4 ? Math.sin(Math.PI * ph / 0.4) ** 2 - 0.3 : -0.3;
+            let x = (glot * (1 - breath) + (R() * 2 - 1) * breath * 0.7) * e;
+            let y = 0;
+            for (let k = 0; k < 3; k++) {
+              const [b0, b2, a1, a2] = cs[k], s2 = st[k];
+              const out = b0 * x + b2 * s2[1] - a1 * s2[2] - a2 * s2[3];
+              s2[1] = s2[0]; s2[0] = x; s2[3] = s2[2]; s2[2] = out;
+              y += out * [1, 0.6, 0.3][k];
+            }
+            if (fric && tt < 0.18) y += (R() * 2 - 1) * 0.05 * (1 - tt / 0.18);
+            d[i0 + i] += y * gain;
+          }
+          t += syl + 0.02 + R() * 0.09;
+        }
+      }
+      // 遠くから聞こえるように少しこもらせる
+      let y = 0;
+      for (let i = 0; i < d.length; i++) { y += 0.35 * (d[i] - y); d[i] = y; }
+      const fade = Math.round(0.25 * sr);
+      for (let i = 0; i < fade; i++) { d[i] *= i / fade; d[d.length - 1 - i] *= i / fade; }
+      return norm(d, 0.6);
+    },
+  };
+  return gen;
+})();
+if (typeof module !== 'undefined') module.exports = { SFXGen };
+
 // ---- sound.js ----
 // ============================================================
-//  sound.js — BGM・効果音・ナレーション音声（すべてその場で合成）
-//  音源ファイルは使わない。WebAudio で鳴らし、声は端末の読み上げ機能を使う。
+//  sound.js — BGM・効果音（すべてその場で合成）
+//  音源ファイルは使わない。効果音の波形は sfxgen.js で作る。
 // ============================================================
 'use strict';
 
 const Sound = (() => {
-  let ctx = null, comp, master, bgmG, sfxG, rev, noise = null;
+  let ctx = null, comp, master, bgmG, sfxG, rev, room, noise = null, warpLfo = null;
+  const bank = {};
   const cfg = () => (typeof SET !== 'undefined' ? SET : { bgm: true, se: true, vol: 0.8, mute: false });
 
   function impulse(sec, decay) {
@@ -1273,12 +1503,20 @@ const Sound = (() => {
     comp.connect(master);
     rev = ctx.createConvolver(); rev.buffer = impulse(3.2, 2.6);
     const revG = ctx.createGain(); revG.gain.value = .32; rev.connect(revG).connect(comp);
-    bgmG = ctx.createGain(); bgmG.connect(comp); bgmG.connect(rev);
+    // 卓まわりの短い残響（打牌などは乾いた部屋の響きで）
+    room = ctx.createConvolver(); room.buffer = impulse(0.35, 5);
+    const roomG = ctx.createGain(); roomG.gain.value = .5; room.connect(roomG).connect(comp);
+    // BGM は遅延線を通す（ぐにゃあの時だけ遅延時間を揺らして音程を歪ませる）
+    bgmG = ctx.createGain();
+    const wd = ctx.createDelay(0.2); wd.delayTime.value = 0.03;
+    warpLfo = ctx.createGain(); warpLfo.gain.value = 0;
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 2.3; lfo.connect(warpLfo).connect(wd.delayTime); lfo.start();
+    bgmG.connect(wd); wd.connect(comp); wd.connect(rev);
     sfxG = ctx.createGain(); sfxG.connect(comp);
-    const sr = ctx.createGain(); sr.gain.value = .25; sfxG.connect(sr).connect(rev);
     noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const nd = noise.getChannelData(0);
     for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    buildBank();
     apply();
     document.addEventListener('visibilitychange', () => { if (document.hidden) ctx.suspend(); else ctx.resume(); });
     return true;
@@ -1326,90 +1564,72 @@ const Sound = (() => {
     return f;
   }
 
-  // ---------- 効果音 ----------
+  // ---------- 効果音（生成した波形を鳴らす） ----------
+  function toBuf(d) { const b = ctx.createBuffer(1, d.length, ctx.sampleRate); b.copyToChannel(d, 0); return b; }
+  function make(name, n, ...args) { bank[name] = []; for (let i = 0; i < n; i++) bank[name].push(toBuf(SFXGen[name](ctx.sampleRate, ...args))); }
+  function buildBank() {
+    const sr = ctx.sampleRate;
+    make('slap', 8); make('tap', 6); make('die', 8); make('stick', 2); make('topple', 2);
+    make('taiko', 3); make('hyoshigi', 2); make('tick', 3); make('heart', 1);
+    bank.bills = [toBuf(SFXGen.bills(sr, 3)), toBuf(SFXGen.bills(sr, 10))];
+    bank.babble = [];
+    // ざわめきは生成に少し時間がかかるので後回し
+    let k = 0;
+    const more = () => { if (k++ < 4) { bank.babble.push(toBuf(SFXGen.babble(sr))); setTimeout(more, 60); } };
+    setTimeout(more, 200);
+  }
+  const pickBuf = name => { const a = bank[name]; return a && a.length ? a[Math.floor(Math.random() * a.length)] : null; };
+  // o: { gain, rate, pan, room(残響量), hall(大きな残響), delay }
+  function play(name, o = {}) {
+    if (!ok()) return null;
+    const buf = typeof name === 'string' ? (o.index != null ? bank[name][o.index] : pickBuf(name)) : name;
+    if (!buf) return null;
+    const t = now() + (o.delay || 0);
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    src.playbackRate.value = o.rate || (1 + (Math.random() - .5) * .06);
+    const g = ctx.createGain(); g.gain.value = o.gain == null ? 1 : o.gain;
+    let n = src.connect(g);
+    if (o.pan != null && ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = o.pan; n = n.connect(p); }
+    n.connect(sfxG);
+    const send = (bus, amt) => { if (amt) { const s2 = ctx.createGain(); s2.gain.value = amt; n.connect(s2).connect(bus); } };
+    send(room, o.room == null ? .35 : o.room); send(rev, o.hall || 0);
+    src.start(t);
+    return src;
+  }
   const sfx = {
-    click() { if (!ok()) return; const t = now(); osc('square', 1500, t, .025, .08, null, { lp: 3000 }); nz(t, .02, .1, 'highpass', 3000, .7); },
-    select() { if (!ok()) return; const t = now(); nz(t, .03, .22, 'bandpass', 3200, 3); osc('sine', 900, t, .04, .06); },
-    slap() { // 牌を叩きつける「パチッ」
-      if (!ok()) return; const t = now();
-      nz(t, .07, .7, 'bandpass', 2400 + Math.random() * 500, 2.2);
-      nz(t, .03, .5, 'highpass', 5000, .5);
-      osc('sine', 190, t, .07, .35, null, { to: 80 });
+    click() { play('tap', { gain: .35, rate: 1.15 }); },
+    select() { play('tap', { gain: .6 }); },
+    slap(strong = false) { play('slap', { gain: strong ? 1 : .85, pan: (Math.random() - .5) * .3 }); },
+    boom(peak = 1) { play('taiko', { gain: peak, hall: .5, rate: .97 + Math.random() * .06 }); },
+    stinger() { // リーチ：強打＋リーチ棒＋太鼓
+      play('slap', { gain: 1 }); play('stick', { gain: .75, delay: .2 }); play('taiko', { gain: .85, hall: .5, delay: .02 });
     },
-    boom(peak = 1) { // ドンッ
-      if (!ok()) return; const t = now();
-      osc('sine', 120, t, .9, peak, null, { to: 32, glide: .7 });
-      osc('triangle', 70, t, .6, peak * .5, null, { to: 30 });
-      nz(t, .45, peak * .55, 'lowpass', 500, .8);
+    ron() { // 太鼓＋手牌を倒す音
+      play('taiko', { gain: 1, hall: .6 }); play('taiko', { gain: .5, hall: .6, delay: .09, rate: .92 });
+      play('topple', { gain: .9, delay: .14 });
     },
-    stinger() { // リーチ：不協和の一撃
-      if (!ok()) return; const t = now();
-      this.boom(.8);
-      for (const f of [55, 58.27, 82.41, 116.54, 155.56, 233.08, 246.94]) osc('sawtooth', f, t, 1.8, .07, null, { lp: 2400, a: .01, detune: Math.random() * 14 - 7 });
-      nz(t, 1.2, .18, 'bandpass', 900, .6, null, .01);
+    gong(peak = .6) { play('hyoshigi', { gain: peak + .2, hall: .7 }); play('hyoshigi', { gain: peak, hall: .7, delay: .42 }); },
+    lose() { play('taiko', { gain: .55, hall: .5, rate: .82 }); },
+    coins() { play('bills', { index: 1, gain: .8 }); },
+    offer() { play('bills', { index: 0, gain: .7 }); },
+    tick() { play('tick', { gain: .8, room: .1 }); },
+    heart(peak = .6) { play('heart', { gain: peak + .3, room: .1 }); },
+    zawa(n = 3) {
+      if (!bank.babble || !bank.babble.length) return;
+      play('babble', { gain: .45 + Math.min(n, 8) * .05, rate: .92 + Math.random() * .16, pan: (Math.random() - .5) * 1.2, room: .2, hall: .5 });
     },
-    ron() {
-      if (!ok()) return; const t = now();
-      this.boom(1.1);
-      for (const f of [220, 233.08, 311.13, 329.63, 466.16]) {
-        const s = osc('sawtooth', f, t + .05, 2.4, .05, null, { lp: 3200, a: .02 });
-        const l = ctx.createOscillator(), lg = ctx.createGain(); l.frequency.value = 13; lg.gain.value = 18;
-        l.connect(lg).connect(s.detune); l.start(t); l.stop(t + 2.6);
-      }
-      for (const f of [41.2, 43.65]) osc('sawtooth', f, t, 2.5, .12, null, { lp: 300 });
-    },
-    gong(peak = .5) {
-      if (!ok()) return; const t = now();
-      for (const [f, g] of [[65, 1], [131.3, .6], [197.4, .4], [273.1, .3], [361, .2]]) osc('sine', f, t, 3.5, peak * g * .5, null, { a: .01 });
-      nz(t, .3, peak * .3, 'lowpass', 1200, .5);
-    },
-    lose() {
-      if (!ok()) return; const t = now();
-      [392, 369.99, 349.23, 329.63].forEach((f, i) => osc('sawtooth', f, t + i * .14, .5, .05, null, { lp: 1400, to: f * .94 }));
-      osc('sine', 90, t, 1.2, .3, null, { to: 40 });
-    },
-    coins() { // ペリカの音
-      if (!ok()) return; const t = now();
-      for (let i = 0; i < 12; i++) {
-        const tt = t + Math.random() * .7, f = 2600 + Math.random() * 1600;
-        osc('sine', f, tt, .25, .06, null, { rel: .25 }); osc('sine', f * 1.47, tt, .18, .03, null, { rel: .18 });
-        nz(tt, .015, .08, 'highpass', 6000, .5);
-      }
-    },
-    tick() { if (!ok()) return; const t = now(); osc('sine', 1100, t, .05, .18); nz(t, .02, .15, 'bandpass', 2000, 6); },
-    heart(peak = .6) { // ドクン
-      if (!ok()) return; const t = now();
-      osc('sine', 62, t, .18, peak, null, { to: 38 }); osc('sine', 55, t + .2, .22, peak * .75, null, { to: 34 });
-    },
-    zawa(n = 3) { // ざわ……（ささやき声のようなノイズ）
+    warp() { // ぐにゃあ：BGM そのものの音程を揺らし、ざわめきを引き伸ばす
       if (!ok()) return;
       const t = now();
-      for (let i = 0; i < Math.min(6, n + 1); i++) {
-        const tt = t + i * .2 + Math.random() * .15;
-        const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
-        const out = pan || sfxG;
-        if (pan) { pan.pan.value = Math.random() * 1.6 - .8; pan.connect(sfxG); }
-        for (const [f, q] of [[700 + Math.random() * 300, 7], [1500 + Math.random() * 600, 9], [2600 + Math.random() * 400, 8]]) {
-          const fl = nz(tt, .32, .13, 'bandpass', f, q, out, .06);
-          fl.frequency.setValueAtTime(f, tt); fl.frequency.linearRampToValueAtTime(f * .8, tt + .15); fl.frequency.linearRampToValueAtTime(f * 1.1, tt + .3);
-        }
-      }
+      warpLfo.gain.cancelScheduledValues(t);
+      warpLfo.gain.setValueAtTime(0, t); warpLfo.gain.linearRampToValueAtTime(0.012, t + .5); warpLfo.gain.linearRampToValueAtTime(0, t + 2.3);
+      play('taiko', { gain: .7, hall: .6, rate: .7 });
+      const b = play('babble', { gain: .5, hall: .6, rate: .7 });
+      if (b) b.playbackRate.linearRampToValueAtTime(.35, t + 2.2);
     },
-    warp() { // ぐにゃあ
-      if (!ok()) return; const t = now();
-      for (const f of [196, 207.65, 293.66]) {
-        const s = osc('sawtooth', f, t, 2.2, .07, null, { lp: 1500, to: f * .45, glide: 2, a: .05 });
-        const l = ctx.createOscillator(), lg = ctx.createGain(); l.frequency.setValueAtTime(3, t); l.frequency.linearRampToValueAtTime(9, t + 2);
-        lg.gain.value = 60; l.connect(lg).connect(s.detune); l.start(t); l.stop(t + 2.4);
-      }
-      osc('sine', 80, t, 2, .3, null, { to: 30 });
-    },
-    swish() { if (!ok()) return; const t = now(); const f = nz(t, .35, .25, 'bandpass', 600, 1.5, null, .1); f.frequency.exponentialRampToValueAtTime(4000, t + .3); },
+    swish() { play('tap', { gain: .55 }); play('slap', { gain: .35, delay: .05 }); },
   };
-  function clack(vol, pitch = 1) { // サイコロ
-    if (!ok()) return; const t = now();
-    nz(t, .04, Math.min(.6, vol), 'bandpass', (1800 + Math.random() * 1600) * pitch, 4);
-  }
+  function clack(vol, pitch = 1) { play('die', { gain: Math.min(1, vol * 1.8), rate: pitch * (.95 + Math.random() * .1), room: .25 }); }
 
   // ---------- BGM（シーケンサ） ----------
   const BGM = { mode: 'none', layer: null, step: 0, next: 0, timer: null, rise: 0 };
@@ -1498,43 +1718,6 @@ const Sound = (() => {
   }
 
   return { unlock, apply, sfx, clack, setMode, get mode() { return BGM.mode; } };
-})();
-
-// ---------- ナレーション音声（端末の読み上げ機能） ----------
-const Voice = (() => {
-  const has = typeof window !== 'undefined' && 'speechSynthesis' in window;
-  const PRESET = {
-    narr: [.55, .88], weak: [1.35, 1.12], mid: [.8, .98], strong: [.6, .82], shark: [.4, .85],
-  };
-  let voice = null;
-  function pick() {
-    if (!has) return null;
-    const vs = speechSynthesis.getVoices().filter(v => /^ja/i.test(v.lang));
-    voice = vs.find(v => /Otoya|Ichiro|Keita|Hattori|男/i.test(v.name)) || vs.find(v => /Google/i.test(v.name)) || vs[0] || null;
-    return voice;
-  }
-  if (has) { pick(); speechSynthesis.onvoiceschanged = pick; }
-  function clean(html) {
-    return String(html).replace(/<small>.*?<\/small>/g, '').replace(/<[^>]+>/g, '\n')
-      .replace(/&[a-z]+;/g, '').replace(/[「」『』]/g, '')
-      .replace(/っ?[…‥]+[っ]?/g, '、').replace(/――|—/g, '、')
-      .replace(/っ([！？!?])/g, '$1').replace(/\s+/g, '、').replace(/、+/g, '、').replace(/^、|、$/g, '');
-  }
-  function speak(html, who = 'narr') {
-    const c = typeof SET !== 'undefined' ? SET : {};
-    if (!has || !c.voice || c.mute) return;
-    const text = clean(html);
-    if (!text) return;
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'ja-JP';
-    if (voice || pick()) u.voice = voice;
-    const [pitch, rate] = PRESET[who] || PRESET.narr;
-    u.pitch = pitch; u.rate = rate; u.volume = Math.min(1, (+c.vol || .8) + .2);
-    speechSynthesis.speak(u);
-  }
-  function unlock() { if (has && !unlock.done) { unlock.done = true; try { speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch (e) { /* */ } } }
-  return { has, speak, unlock, stop() { if (has) speechSynthesis.cancel(); } };
 })();
 
 // ---- dice.js ----
@@ -1816,7 +1999,7 @@ const LS = {
   set(k, v) { try { localStorage.setItem('seventeen_' + k, JSON.stringify(v)); } catch (e) { /* noop */ } },
   del(k) { try { localStorage.removeItem('seventeen_' + k); } catch (e) { /* noop */ } },
 };
-const DEF_SET = { name: 'あなた', name2: 'もう一人', initMoney: 1000000, maxRounds: 10, handTime: 300, discardTime: 60, maxProposals: 3, assist: true, bgm: true, se: true, voice: true, vol: 0.8, mute: false };
+const DEF_SET = { name: 'あなた', name2: 'もう一人', initMoney: 1000000, maxRounds: 10, handTime: 300, discardTime: 60, maxProposals: 3, assist: true, bgm: true, se: true, vol: 0.8, mute: false };
 let SET = Object.assign({}, DEF_SET, LS.get('settings', {}));
 
 const CHARS = {
@@ -1873,7 +2056,6 @@ const Narr = {
     this.busy = true;
     box.className = it.burst ? 'burst' : '';
     box.innerHTML = `<div class="n ${it.cls}">${it.html}</div>`;
-    if (it.who) Voice.speak(it.html, it.who);
     setTimeout(() => { const n = box.firstChild; if (n) n.classList.add('out'); setTimeout(() => this.next(), 260); }, it.ms);
   },
   clear() { this.q = []; },
@@ -2028,7 +2210,7 @@ function onEvents(ev) {
         Narr.push(`第${S.round}局<small>${S.carryRound ? '持ち越しの……死闘っ……！' : '地獄の17歩……開幕っ……！'}</small>`, 'big', 1600);
         break;
       case 'offer': {
-        Sound.sfx.coins();
+        Sound.sfx.offer();
         toast(`${nameOf(e.p)}：${fmt(e.amount)} ペリカ……！`);
         if (e.amount >= betRange(S).max * 0.3) Zawa.spawn(5);
         break;
@@ -2256,8 +2438,6 @@ function vSettings() {
     <div class="cap">サウンド</div>
     <label>BGM</label>${sel('bgm', [['true', 'あり'], ['false', 'なし']])}
     <label>効果音</label>${sel('se', [['true', 'あり'], ['false', 'なし']])}
-    <label>ナレーション・台詞の読み上げ（端末の音声合成）</label>${sel('voice', [['true', 'あり'], ['false', 'なし']])}
-    ${Voice.has ? '' : '<div class="muted">このブラウザは読み上げに対応していない</div>'}
     <label>音量</label>${sel('vol', [[0.4, '小'], [0.8, '中'], [1, '大']])}
   </div>
   <div class="panel form">
@@ -2723,7 +2903,7 @@ function pracTimeUp() {
 //  操作
 // ============================================================
 const ACT = {
-  mute() { SET.mute = !SET.mute; LS.set('settings', SET); Sound.apply(); if (SET.mute) Voice.stop(); render(); },
+  mute() { SET.mute = !SET.mute; LS.set('settings', SET); Sound.apply(); render(); },
   go(el) { lobby.err = ''; screen = el.dataset.to; render(); },
   totitle() { leaveGame(); screen = 'title'; render(); },
   cpu(el) { startLocal('cpu', el.dataset.lv); },
@@ -2846,7 +3026,7 @@ function startOnline(code, role) {
 
 // ---------- イベント ----------
 // 最初の操作で音を解禁（ブラウザの自動再生制限）
-document.addEventListener('pointerdown', () => { Sound.unlock(); Voice.unlock(); }, true);
+document.addEventListener('pointerdown', () => { Sound.unlock(); }, true);
 document.addEventListener('keydown', () => { Sound.unlock(); }, true);
 // サイコロ：長押しで振る → 離して投げる
 let shaking = null;
@@ -2882,7 +3062,6 @@ document.addEventListener('change', e => {
     else v = String(v).trim().slice(0, 12) || DEF_SET[k];
     SET[k] = v; LS.set('settings', SET);
     Sound.apply();
-    if (k === 'voice' && v) Voice.speak('ククク……聞こえるか……', 'narr');
   }
   if (el.hasAttribute('data-fb')) {
     const txt = el.value.trim();
@@ -2896,7 +3075,7 @@ document.addEventListener('change', e => {
 render();
 
 // デバッグ用（ブラウザのコンソールから状態を覗ける）
-window.__seventeen = { get G() { return G; }, pickHand, chooseDiscard, ronCheck, tType, render, Zawa, Narr };
+window.__seventeen = { get G() { return G; }, pickHand, chooseDiscard, ronCheck, tType, render, Zawa, Narr, Sound };
 
 })();
 </script>

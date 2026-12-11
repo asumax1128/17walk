@@ -10,7 +10,7 @@ const LS = {
   set(k, v) { try { localStorage.setItem('seventeen_' + k, JSON.stringify(v)); } catch (e) { /* noop */ } },
   del(k) { try { localStorage.removeItem('seventeen_' + k); } catch (e) { /* noop */ } },
 };
-const DEF_SET = { name: 'あなた', name2: 'もう一人', initMoney: 1000000, maxRounds: 10, handTime: 300, discardTime: 60, maxProposals: 3, assist: true, bgm: true, se: true, voice: true, vol: 0.8, mute: false };
+const DEF_SET = { name: 'あなた', name2: 'もう一人', initMoney: 1000000, maxRounds: 10, handTime: 300, discardTime: 60, maxProposals: 3, assist: true, bgm: true, se: true, vol: 0.8, mute: false };
 let SET = Object.assign({}, DEF_SET, LS.get('settings', {}));
 
 const CHARS = {
@@ -67,7 +67,6 @@ const Narr = {
     this.busy = true;
     box.className = it.burst ? 'burst' : '';
     box.innerHTML = `<div class="n ${it.cls}">${it.html}</div>`;
-    if (it.who) Voice.speak(it.html, it.who);
     setTimeout(() => { const n = box.firstChild; if (n) n.classList.add('out'); setTimeout(() => this.next(), 260); }, it.ms);
   },
   clear() { this.q = []; },
@@ -222,7 +221,7 @@ function onEvents(ev) {
         Narr.push(`第${S.round}局<small>${S.carryRound ? '持ち越しの……死闘っ……！' : '地獄の17歩……開幕っ……！'}</small>`, 'big', 1600);
         break;
       case 'offer': {
-        Sound.sfx.coins();
+        Sound.sfx.offer();
         toast(`${nameOf(e.p)}：${fmt(e.amount)} ペリカ……！`);
         if (e.amount >= betRange(S).max * 0.3) Zawa.spawn(5);
         break;
@@ -450,8 +449,6 @@ function vSettings() {
     <div class="cap">サウンド</div>
     <label>BGM</label>${sel('bgm', [['true', 'あり'], ['false', 'なし']])}
     <label>効果音</label>${sel('se', [['true', 'あり'], ['false', 'なし']])}
-    <label>ナレーション・台詞の読み上げ（端末の音声合成）</label>${sel('voice', [['true', 'あり'], ['false', 'なし']])}
-    ${Voice.has ? '' : '<div class="muted">このブラウザは読み上げに対応していない</div>'}
     <label>音量</label>${sel('vol', [[0.4, '小'], [0.8, '中'], [1, '大']])}
   </div>
   <div class="panel form">
@@ -917,7 +914,7 @@ function pracTimeUp() {
 //  操作
 // ============================================================
 const ACT = {
-  mute() { SET.mute = !SET.mute; LS.set('settings', SET); Sound.apply(); if (SET.mute) Voice.stop(); render(); },
+  mute() { SET.mute = !SET.mute; LS.set('settings', SET); Sound.apply(); render(); },
   go(el) { lobby.err = ''; screen = el.dataset.to; render(); },
   totitle() { leaveGame(); screen = 'title'; render(); },
   cpu(el) { startLocal('cpu', el.dataset.lv); },
@@ -1040,7 +1037,7 @@ function startOnline(code, role) {
 
 // ---------- イベント ----------
 // 最初の操作で音を解禁（ブラウザの自動再生制限）
-document.addEventListener('pointerdown', () => { Sound.unlock(); Voice.unlock(); }, true);
+document.addEventListener('pointerdown', () => { Sound.unlock(); }, true);
 document.addEventListener('keydown', () => { Sound.unlock(); }, true);
 // サイコロ：長押しで振る → 離して投げる
 let shaking = null;
@@ -1076,7 +1073,6 @@ document.addEventListener('change', e => {
     else v = String(v).trim().slice(0, 12) || DEF_SET[k];
     SET[k] = v; LS.set('settings', SET);
     Sound.apply();
-    if (k === 'voice' && v) Voice.speak('ククク……聞こえるか……', 'narr');
   }
   if (el.hasAttribute('data-fb')) {
     const txt = el.value.trim();
@@ -1090,4 +1086,4 @@ document.addEventListener('change', e => {
 render();
 
 // デバッグ用（ブラウザのコンソールから状態を覗ける）
-window.__seventeen = { get G() { return G; }, pickHand, chooseDiscard, ronCheck, tType, render, Zawa, Narr };
+window.__seventeen = { get G() { return G; }, pickHand, chooseDiscard, ronCheck, tType, render, Zawa, Narr, Sound };

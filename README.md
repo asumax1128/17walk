@@ -66,7 +66,8 @@
 | `src/ai.js` | CPU（手牌探索・危険度・賭け金） |
 | `src/tiles.js` | 牌の絵（SVG） |
 | `src/net.js` | オンライン対戦（Firebase） |
-| `src/sound.js` | BGM・効果音・読み上げ |
+| `src/sound.js` | BGM・効果音の再生 |
+| `src/sfxgen.js` | 効果音の波形生成 |
 | `src/dice.js` | 3Dサイコロ |
 | `src/ui.js` | 画面・演出・タイマー |
 | `src/style.css` | 見た目 |
@@ -90,6 +91,6 @@ node tests/sim.js strong,mid 10    # CPU同士で10試合
 ## サウンド・フォント
 
 - BGM・効果音は音源ファイルを使わず、WebAudio でその場で合成している（`src/sound.js`）。タイトル／対局中／緊迫（リーチ中・最終打・残り時間わずか）で曲調が変わる。
-- ナレーションと台詞は端末の音声合成（Web Speech API）で読み上げる。声の質は端末・ブラウザによって違う。設定画面でオフにできる。
+- 効果音（打牌・リーチ棒・手牌を倒す音・和太鼓・拍子木・紙幣・ざわめき）は、物の固有振動をまねて波形を合成している（`src/sfxgen.js`）。
 - 画面上部の ♪ ボタンで全体をミュートできる。
 - 台詞はアンチック体（かな＝明朝／漢字＝ゴシック）。かなは Zen Old Mincho（SIL Open Font License 1.1）をかなだけに絞って `src/fonts/` に同梱し、ビルド時に埋め込む。ほかに Google Fonts の Kaisei Tokumin・Zen Kaku Gothic New・Yuji Boku・Dela Gothic One を使用。
