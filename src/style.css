@@ -282,3 +282,41 @@ input, select, textarea { font: inherit; border: 2px solid var(--ink); backgroun
 #narr .n.big { transform-origin: center; letter-spacing: .04em; }
 #narr .n.big small { font-family: var(--serif); }
 .zw { font-weight: 400; }
+
+/* ロンの劇画演出 */
+#ronfx { position: fixed; inset: 0; z-index: 60; overflow: hidden; cursor: pointer; animation: rfin .12s ease both; }
+#ronfx .bg { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 40%, #9a9a9a, #5a5a5a 60%, #2a2a2a);
+  background-image: radial-gradient(ellipse at 50% 40%, #9a9a9a, #5a5a5a 60%, #2a2a2a), radial-gradient(#0003 1px, transparent 1.3px);
+  background-size: 100% 100%, 4px 4px; }
+#ronfx .bolt { position: absolute; inset: 0; width: 100%; height: 100%; animation: bolt .18s steps(2) infinite; }
+#ronfx .flash { position: absolute; inset: 0; background: #fff; animation: rflash .5s ease-out both; pointer-events: none; }
+#ronfx.lines .bg { background: #fff; }
+#ronfx.lines .bg::before { content: ""; position: absolute; inset: -40%;
+  background: repeating-conic-gradient(from 0deg at 50% 50%, #000 0deg .9deg, transparent .9deg 3.4deg);
+  -webkit-mask: radial-gradient(circle, transparent 16%, #000 42%); mask: radial-gradient(circle, transparent 16%, #000 42%); }
+#ronfx.lines .bolt { display: none; }
+#ronfx.inv .bg { background: repeating-radial-gradient(ellipse at 40% 45%, #000 0 10px, #2b2b2b 10px 13px, #000 13px 22px, #555 22px 23px);
+  animation: rwarp 1.7s ease-in-out both; }
+#ronfx.inv .bolt { opacity: .6; }
+#ronfx.shk { animation: shake .09s linear 4; }
+#ronfx.out { animation: fade .35s ease both; }
+#ronfx .rb { position: absolute; transform: translate(-50%, -50%) rotate(var(--r)); display: flex; align-items: center; justify-content: center;
+  animation: rbin .22s cubic-bezier(.2, 1.6, .4, 1) both; filter: drop-shadow(4px 5px 0 rgba(0, 0, 0, .35)); }
+#ronfx .rb svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+#ronfx .rb span { position: relative; margin-left: .1em; writing-mode: vertical-rl; font-family: var(--anti); font-weight: 900; color: #000; line-height: 1.05; letter-spacing: -.02em; white-space: nowrap; }
+#ronfx .rb.h span { writing-mode: horizontal-tb; }
+#ronfx .rb.gone { animation: fade .25s ease both; }
+#ronfx .who { position: absolute; left: 14px; bottom: calc(var(--fw) * 1.6 + 34px); font-family: var(--anti); font-weight: 900; font-size: 18px; letter-spacing: .3em;
+  background: #000; color: #fff; padding: 4px 12px; }
+#ronfx { --fw: min(54px, calc((100vw - 28px) / 15)); }
+#ronfx .hand { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%) rotate(-3deg); display: flex; gap: 2px; align-items: flex-end; }
+#ronfx .hand .tile { --w: var(--fw); }
+#ronfx .hand .ft { display: block; animation: tdrop .2s cubic-bezier(.3, 1.5, .5, 1) both; }
+#ronfx .hand .ft.win { margin-left: calc(var(--fw) * .35); animation: tdrop .26s cubic-bezier(.3, 1.8, .5, 1) both; }
+#ronfx .hand .ft.win .tile { box-shadow: 0 0 0 3px var(--red), 0 0 24px 8px #fff; }
+@keyframes rfin { from { opacity: 0 } }
+@keyframes rflash { 0% { opacity: 1 } 100% { opacity: 0 } }
+@keyframes bolt { 0% { opacity: .95 } 50% { opacity: .55 } 100% { opacity: 1 } }
+@keyframes rbin { 0% { transform: translate(-50%, -50%) rotate(var(--r)) scale(2.4); opacity: 0 } 100% { transform: translate(-50%, -50%) rotate(var(--r)) scale(1); opacity: 1 } }
+@keyframes tdrop { 0% { transform: translateY(-60px) rotateX(70deg); opacity: 0 } 100% { transform: none; opacity: 1 } }
+@keyframes rwarp { 0% { transform: none } 50% { transform: scale(1.15) skewX(6deg) rotate(2deg) } 100% { transform: none } }

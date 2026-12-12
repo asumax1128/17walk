@@ -237,5 +237,5 @@ const Sound = (() => {
     while (BGM.next < now() + .15) { playStep(BGM.step, BGM.next); BGM.next += s16; BGM.step++; }
   }
 
-  return { unlock, apply, sfx, clack, setMode, get mode() { return BGM.mode; } };
+  return { unlock, apply, sfx, clack, play, setMode, get mode() { return BGM.mode; } };
 })();

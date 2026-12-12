@@ -108,6 +108,135 @@ const Zawa = {
     setTimeout(() => document.body.classList.remove('warp'), 2300);
   },
 };
+// ---------- ロンの劇画演出（全画面・タップで飛ばせる） ----------
+const RonFX = {
+  active: false, timers: [], onEnd: null,
+  // ギザギザのフキダシ（viewBox 0..100）。spike が大きいほど尖る
+  shape(n, spike, jag) {
+    const pts = [];
+    for (let i = 0; i < n * 2; i++) {
+      const a = (i / (n * 2)) * Math.PI * 2;
+      const r = i % 2 ? 50 - spike * (0.55 + Math.random() * 0.45) : 50 - Math.random() * jag;
+      pts.push((50 + Math.cos(a) * r).toFixed(1) + ',' + (50 + Math.sin(a) * r).toFixed(1));
+    }
+    return pts.join(' ');
+  },
+  bubble(text, o) {
+    const d = document.createElement('div');
+    const black = o.kind === 'black';
+    d.className = 'rb' + (o.vert === false ? ' h' : '') + (black ? ' blk' : '');
+    d.style.left = o.x + '%'; d.style.top = o.y + '%';
+    d.style.width = o.w + 'px'; d.style.height = o.h + 'px';
+    d.style.setProperty('--r', (o.rot || 0) + 'deg');
+    d.style.fontSize = o.fs + 'px';
+    const outer = black
+      ? `<polygon points="${this.shape(34, 15, 2)}" fill="#000"/><polygon points="${this.shape(22, 9, 2)}" transform="translate(9 9) scale(.82)" fill="#fff"/>`
+      : `<polygon points="${this.shape(o.n || 14, o.spike || 7, 3)}" fill="#fff" stroke="#000" stroke-width="1.3" vector-effect="non-scaling-stroke" stroke-linejoin="miter"/>`;
+    d.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none">${outer}</svg><span>${text}</span>`;
+    this.box.appendChild(d);
+    return d;
+  },
+  lightning() { // 稲妻の背景
+    let b = '';
+    for (let k = 0; k < 9; k++) {
+      let x = Math.random() * 100, y = Math.random() * 100;
+      const a = Math.random() * Math.PI * 2;
+      let pts = `${x.toFixed(1)},${y.toFixed(1)}`;
+      for (let i = 0; i < 12; i++) {
+        x += Math.cos(a) * 4 + (Math.random() - .5) * 6; y += Math.sin(a) * 4 + (Math.random() - .5) * 6;
+        pts += ` ${x.toFixed(1)},${y.toFixed(1)}`;
+      }
+      const [sx, sy] = pts.split(' ')[0].split(',');
+      b += `<ellipse cx="${sx}" cy="${sy}" rx="${7 + Math.random() * 6}" ry="${5 + Math.random() * 4}" fill="url(#rg)"/>` +
+        `<polyline points="${pts}" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="2.2" filter="url(#gl)"/>` +
+        `<polyline points="${pts}" fill="none" stroke="#fff" stroke-width="${(.5 + Math.random() * .5).toFixed(2)}"/>`;
+    }
+    return `<svg class="bolt" viewBox="0 0 100 100" preserveAspectRatio="none"><defs><radialGradient id="rg"><stop offset="0" stop-color="#fff"/><stop offset=".25" stop-color="#fff" stop-opacity=".8"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient><filter id="gl" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="1"/></filter></defs>${b}</svg>`;
+  },
+  at(ms, fn) { this.timers.push(setTimeout(() => { if (this.active) fn(); }, ms)); },
+  shake() { this.box.classList.remove('shk'); void this.box.offsetWidth; this.box.classList.add('shk'); },
+  clearBubbles() { this.box.querySelectorAll('.rb').forEach(b => b.classList.add('gone')); },
+  play(S, e, decisive, onEnd) {
+    this.end(true);
+    this.active = true; this.onEnd = onEnd;
+    const box = this.box = document.createElement('div');
+    box.id = 'ronfx';
+    box.innerHTML = `<div class="bg">${this.lightning()}</div><div class="flash"></div>`;
+    document.body.appendChild(box);
+    box.addEventListener('pointerdown', ev => { ev.stopPropagation(); this.end(); });
+    const R = S.result, w = e.p;
+    const hand = S.hands[w].map(tType), win = tType(R.tile);
+    const U = Math.min(1.15, Math.max(.8, Math.min(innerWidth / 560, innerHeight / 760)));
+    const DOTS = '……';
+    // 1. 「ロンッ……！」の叩きつけ
+    Sound.sfx.ron(); this.shake();
+    this.bubble(`ロンッ<br>${DOTS}！`, { x: 34, y: 30, w: 270 * U, h: 380 * U, fs: 72 * U, n: 11, spike: 9, rot: -4 });
+    const tag = document.createElement('div'); tag.className = 'who'; tag.textContent = nameOf(w);
+    box.appendChild(tag);
+    // 2. 手牌が一枚ずつ倒れ、最後に当たり牌
+    const row = document.createElement('div'); row.className = 'hand';
+    row.innerHTML = hand.map((t, i) => `<span class="ft" style="animation-delay:${i * 55}ms">${tile(t)}</span>`).join('') +
+      `<span class="ft win" style="animation-delay:${hand.length * 55 + 260}ms">${tile(win, { cls: 'win' })}</span>`;
+    this.at(650, () => {
+      box.appendChild(row);
+      hand.forEach((_, i) => setTimeout(() => this.active && Sound.play('slap', { gain: .45, rate: 1.05, room: .2 }), i * 55));
+      setTimeout(() => { if (!this.active) return; Sound.sfx.slap(true); Sound.sfx.boom(.8); this.shake(); }, hand.length * 55 + 260);
+    });
+    // 3. こだまのように重なる「ロンッ……！」
+    const echo = [[74, 22, .75, 8], [62, 58, .7, -6], [20, 66, .6, 5], [84, 46, .48, -9]];
+    echo.forEach(([x, y, k, r], i) => this.at(1900 + i * 230, () => {
+      this.bubble(`ロンッ<br>${DOTS}！`, { x, y, w: 260 * U * k, h: 370 * U * k, fs: 68 * U * k, n: 11, spike: 9, rot: r });
+      Sound.sfx.boom(.55 - i * .1);
+    }));
+    let t = 3000;
+    if (decisive) {
+      // 4. 画面が反転し、引き伸ばされた「ロォーーンッ……！」
+      this.at(t, () => {
+        this.clearBubbles(); box.classList.add('inv'); Sound.sfx.warp(); this.shake();
+        this.bubble(`ロォーーンッ<br>${DOTS}${DOTS}！`, { x: 70, y: 40, w: 270 * U, h: 600 * U, fs: 70 * U, n: 16, spike: 6, rot: 2 });
+      });
+      this.at(t + 600, () => {
+        Sound.sfx.boom(.7);
+        this.bubble(`ロォーーンッ<br>${DOTS}${DOTS}！`, { x: 30, y: 52, w: 240 * U, h: 560 * U, fs: 62 * U, n: 16, spike: 6, rot: -3 });
+      });
+      t += 1700;
+      this.at(t, () => { box.classList.remove('inv'); box.classList.add('lines'); this.clearBubbles(); });
+    }
+    // 5. 振り込んだ側の動揺
+    const awa = [[20, 22, -6], [76, 18, 5], [64, 44, 3]];
+    awa.forEach(([x, y, r], i) => this.at(t + i * 200, () => {
+      this.bubble(`あわっ<br>${DOTS}！`, { x, y, w: 160 * U, h: 250 * U, fs: 44 * U, n: 13, spike: 5, rot: r });
+      Sound.play('slap', { gain: .3, rate: .8, room: .3 });
+    }));
+    this.at(t + 750, () => {
+      Sound.sfx.lose(); this.shake();
+      this.bubble(`バカなっ<br>${DOTS}！`, { x: 30, y: 68, w: 300 * U, h: 360 * U, fs: 58 * U, kind: 'black', rot: -8 });
+    });
+    t += 1800;
+    if (decisive) {
+      // 6. 周囲の驚愕
+      this.at(t, () => {
+        this.clearBubbles(); Sound.sfx.boom(1); this.shake();
+        this.bubble(`ありえねぇ<br>${DOTS}！`, { x: 66, y: 30, w: 320 * U, h: 400 * U, fs: 60 * U, kind: 'black', rot: 3 });
+      });
+      this.at(t + 550, () => {
+        Sound.sfx.boom(.8);
+        this.bubble(`こんな<br>ことがっ<br>${DOTS}！`, { x: 36, y: 63, w: 330 * U, h: 420 * U, fs: 56 * U, kind: 'black', rot: -4 });
+      });
+      t += 1900;
+    }
+    this.at(t, () => this.end());
+  },
+  end(silent) {
+    this.timers.forEach(clearTimeout); this.timers = [];
+    if (!this.active) return;
+    this.active = false;
+    const box = this.box;
+    if (box) { box.classList.add('out'); setTimeout(() => box.remove(), 350); }
+    const f = this.onEnd; this.onEnd = null;
+    if (!silent && f) f();
+  },
+};
 // 緊張している場面では、ときどき勝手にざわつく
 function tension() {
   if (!G || !G.S || screen !== 'game' || G.mode === 'practice' || G.replaying) return 0;
@@ -261,15 +390,11 @@ function onEvents(ev) {
       case 'selffuriten': if (priv(e.p)) { Sound.sfx.lose(); Narr.push('自ら……当たり牌をっ……！\nフリテンっ……！', '', 1900); Zawa.spawn(4); } break;
       case 'final': Zawa.spawn(6, true); break;
       case 'ron': {
-        Zawa.sfx('ドンッ'); Sound.sfx.ron();
-        Narr.push(`ロンっ……！！<small>${esc(nameOf(e.p))}${e.houtei ? '　河底撈魚っ……！' : ''}</small>`, 'big', 1500, true);
-        const loser = 1 - e.p;
-        if (G.mode === 'hot' || loser === G.me) {
-          setTimeout(() => Zawa.warp(), 700);
-          Narr.push('ぐにゃあ……\n刺さった……っ！\n地雷を……踏んだっ……！', 'vert', 2000);
-        } else Narr.push('当たったっ……！\n奴が……地雷を踏んだっ……！', '', 1700);
-        Zawa.spawn(10, true);
-        say(e.p, 'ron'); say(loser, 'hit');
+        const R = S.result, P = S.players;
+        const decisive = P[R.loser].money <= 0 || R.notes.some(n => n.k === 'loanlost' || n.k === 'bankrupt') ||
+          (S.cfg.maxRounds > 0 && S.round >= S.cfg.maxRounds && !P.some(x => x.loan));
+        Narr.dismiss();
+        RonFX.play(S, e, decisive, () => { if (screen === 'game') render(); say(e.p, 'ron'); say(1 - e.p, 'hit'); });
         break;
       }
       case 'draw': Sound.sfx.gong(.8); Narr.push('17打……！\n誰も……踏まなかったっ……！\n賭け金は……卓に残るっ……！', '', 2000); Zawa.spawn(4); break;
@@ -825,7 +950,7 @@ function vResult(v) {
   }
   const w = R.winner, l = R.loser;
   const flipped = G.ui.ura[S.round];
-  if (!flipped && !G.ui.uraTimer) {
+  if (!flipped && !G.ui.uraTimer && !RonFX.active) {
     G.ui.uraTimer = setTimeout(() => { G.ui.ura[S.round] = true; G.ui.uraTimer = null; Sound.sfx.swish(); setTimeout(() => Sound.sfx.coins(), 500); if (screen === 'game') render(); }, 1900);
   }
   const E = flipped ? R.eval : R.evalNoUra;
@@ -1086,4 +1211,4 @@ document.addEventListener('change', e => {
 render();
 
 // デバッグ用（ブラウザのコンソールから状態を覗ける）
-window.__seventeen = { get G() { return G; }, pickHand, chooseDiscard, ronCheck, tType, render, Zawa, Narr, Sound };
+window.__seventeen = { RonFX, get G() { return G; }, pickHand, chooseDiscard, ronCheck, tType, render, Zawa, Narr, Sound };
