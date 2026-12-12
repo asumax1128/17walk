@@ -9,8 +9,6 @@ const TILE_SVG = (() => {
   const wrap = body => `<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg">${body}</svg>`;
   const coin = (x, y, r, col) =>
     `<circle cx="${x}" cy="${y}" r="${r}" fill="${col}"/><circle cx="${x}" cy="${y}" r="${r * .62}" fill="#fff"/><circle cx="${x}" cy="${y}" r="${r * .3}" fill="${col}"/>`;
-  const stick = (x, y, col, h = 9) =>
-    `<rect x="${x - 2}" y="${y - h / 2}" width="4" height="${h}" rx="1.6" fill="${col}"/><line x1="${x - 2}" y1="${y}" x2="${x + 2}" y2="${y}" stroke="#fff" stroke-width=".8"/>`;
   const out = [];
   // 萬子
   for (let n = 0; n < 9; n++) {
@@ -35,16 +33,6 @@ const TILE_SVG = (() => {
     out.push(wrap(b));
   }
   // 索子
-  const S = {
-    2: [[15, 10, GREEN], [15, 30, GREEN]],
-    3: [[15, 10, GREEN], [9, 30, GREEN], [21, 30, GREEN]],
-    4: [[9, 10, GREEN], [21, 10, GREEN], [9, 30, GREEN], [21, 30, GREEN]],
-    5: [[8, 10, GREEN], [22, 10, GREEN], [15, 20, RED], [8, 30, GREEN], [22, 30, GREEN]],
-    6: [[7, 10, GREEN], [15, 10, GREEN], [23, 10, GREEN], [7, 30, GREEN], [15, 30, GREEN], [23, 30, GREEN]],
-    7: [[15, 6, RED], [7, 20, GREEN], [15, 20, GREEN], [23, 20, GREEN], [7, 33, GREEN], [15, 33, GREEN], [23, 33, GREEN]],
-    8: [[6, 10, GREEN], [12, 10, GREEN], [18, 10, GREEN], [24, 10, GREEN], [6, 30, GREEN], [12, 30, GREEN], [18, 30, GREEN], [24, 30, GREEN]],
-    9: [[7, 7, GREEN], [15, 7, RED], [23, 7, GREEN], [7, 20, GREEN], [15, 20, RED], [23, 20, GREEN], [7, 33, GREEN], [15, 33, RED], [23, 33, GREEN]],
-  };
   // 一索：鳥
   out.push(wrap(
     `<ellipse cx="15" cy="23" rx="7" ry="9" fill="${GREEN}"/>` +
@@ -66,6 +54,17 @@ const TILE_SVG = (() => {
       `<line x1="-1.3" y1="-.45" x2="1.3" y2="-.45" stroke="#fff" stroke-width=".45" stroke-linecap="round"/>` +
       `<line x1="-1.3" y1=".45" x2="1.3" y2=".45" stroke="#fff" stroke-width=".45" stroke-linecap="round"/></g>`;
   };
+  const T2 = [3.5, 18.5], B2 = [21.5, 36.5];          // 2段のとき
+  const R1 = [2.5, 13], R2 = [14.8, 25.2], R3 = [27, 37.5]; // 3段のとき
+  const SB = {
+    2: [[15, ...T2, GREEN], [15, ...B2, GREEN]],
+    3: [[15, ...T2, GREEN], [9, ...B2, GREEN], [21, ...B2, GREEN]],
+    4: [[8.5, ...T2, GREEN], [21.5, ...T2, GREEN], [8.5, ...B2, GREEN], [21.5, ...B2, GREEN]],
+    5: [[6, ...T2, GREEN], [24, ...T2, GREEN], [15, 12.5, 27.5, RED], [6, ...B2, GREEN], [24, ...B2, GREEN]],
+    6: [[6, ...T2, GREEN], [15, ...T2, GREEN], [24, ...T2, GREEN], [6, ...B2, GREEN], [15, ...B2, GREEN], [24, ...B2, GREEN]],
+    7: [[15, ...R1, RED], [6, ...R2, GREEN], [15, ...R2, GREEN], [24, ...R2, GREEN], [6, ...R3, GREEN], [15, ...R3, GREEN], [24, ...R3, GREEN]],
+    9: [[6, ...R1, GREEN], [15, ...R1, RED], [24, ...R1, GREEN], [6, ...R2, GREEN], [15, ...R2, RED], [24, ...R2, GREEN], [6, ...R3, GREEN], [15, ...R3, RED], [24, ...R3, GREEN]],
+  };
   for (let n = 2; n <= 9; n++) {
     if (n === 8) {
       // 八索：上は「Λ」、下は「V」を左右の縦の竹で挟む形
@@ -76,12 +75,14 @@ const TILE_SVG = (() => {
         bone(7.4, 24.6, 13.8, 33.8, GREEN) + bone(22.6, 24.6, 16.2, 33.8, GREEN)));
       continue;
     }
-    out.push(wrap(S[n].map(s => stick(...s)).join('')));
+    out.push(wrap(SB[n].map(([x, y1, y2, col]) => bone(x, y1, x, y2, col)).join('')));
   }
   // 字牌
   const H = [['東', INK], ['南', INK], ['西', INK], ['北', INK]];
   for (const [ch, col] of H) out.push(wrap(`<text x="15" y="29" text-anchor="middle" font-size="22" fill="${col}" ${font}>${ch}</text>`));
-  out.push(wrap(`<rect x="5" y="7" width="20" height="26" rx="2" fill="none" stroke="${NAVY}" stroke-width="2"/>`));
+  // 白：青い太枠＋内側の細線（一般的な白の意匠）
+  out.push(wrap(`<rect x="4.5" y="5.5" width="21" height="29" rx="1.2" fill="none" stroke="${NAVY}" stroke-width="2.4"/>` +
+    `<rect x="7.6" y="8.6" width="14.8" height="22.8" rx=".6" fill="none" stroke="${NAVY}" stroke-width=".7"/>`));
   out.push(wrap(`<text x="15" y="29" text-anchor="middle" font-size="22" fill="${GREEN}" ${font}>發</text>`));
   out.push(wrap(`<text x="15" y="29" text-anchor="middle" font-size="22" fill="${RED}" ${font}>中</text>`));
   return out;
