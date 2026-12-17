@@ -28,7 +28,11 @@
     "games": {
       "seventeen": {
         "rooms": {
-          "$code": { ".read": "auth != null", ".write": "auth != null" }
+          "$code": {
+            ".read": "auth != null",
+            ".write": "auth != null && $code.matches(/^[A-HJ-NP-Z2-9]{5}$/)",
+            ".validate": "newData.hasChildren(['cfg', 'host'])"
+          }
         }
       }
     }
