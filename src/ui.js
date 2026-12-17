@@ -108,6 +108,11 @@ const Zawa = {
     setTimeout(() => document.body.classList.remove('warp'), 2300);
   },
 };
+function fbErr(e) {
+  const m = String(e && e.message || e);
+  if (/permission/i.test(m)) return 'Firebase に書き込めない……っ！　Realtime Database のルールに games/seventeen/rooms を追加してください（README 参照）。';
+  return m;
+}
 // ---------- ロンの劇画演出（全画面・タップで飛ばせる） ----------
 const RonFX = {
   active: false, timers: [], onEnd: null,
@@ -1103,7 +1108,7 @@ const ACT = {
       const code = await Net.createRoom(cfg, SET.name);
       LS.set('room', { code, role: 'host' });
       startOnline(code, 'host');
-    } catch (e) { lobby.err = e.message; }
+    } catch (e) { lobby.err = fbErr(e); }
     lobby.busy = false; render();
   },
   async join() {
@@ -1114,13 +1119,13 @@ const ACT = {
       const role = await Net.joinRoom(code, SET.name);
       LS.set('room', { code, role });
       startOnline(code, role);
-    } catch (e) { lobby.err = e.message; }
+    } catch (e) { lobby.err = fbErr(e); }
     lobby.busy = false; render();
   },
   async resume() {
     const room = LS.get('room', null);
     if (!room) return;
-    try { await Net.init(); startOnline(room.code, room.role); } catch (e) { lobby.err = e.message; screen = 'online'; render(); }
+    try { await Net.init(); startOnline(room.code, room.role); } catch (e) { lobby.err = fbErr(e); screen = 'online'; render(); }
   },
 };
 

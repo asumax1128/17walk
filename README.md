@@ -28,7 +28,7 @@
     "games": {
       "seventeen": {
         "rooms": {
-          "$code": { ".read": true, ".write": true }
+          "$code": { ".read": "auth != null", ".write": "auth != null" }
         }
       }
     }
@@ -36,7 +36,7 @@
 }
 ```
 
-匿名認証（Authentication → Anonymous）を有効にしていれば自動でログインするので、`".read": "auth != null", ".write": "auth != null"` にしてもよい。
+ゲームは匿名認証（Authentication → Anonymous）で自動ログインするので、匿名認証を有効にしておくこと（共円などと同じ）。
 データは `games/seventeen/rooms/{ルームコード}` の下にだけ書き込むので、同じプロジェクトの他のアプリのデータには触れない。
 
 ### しくみ
