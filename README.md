@@ -17,17 +17,19 @@
 ## オンライン対戦の設定（Firebase）
 
 1. Firebase コンソールで、使うプロジェクトの **Realtime Database** を有効にする（Firestore ではなく Realtime Database を使う）。
-2. プロジェクトの設定 → マイアプリ の `firebaseConfig` を `src/config.js` に貼り、`node build.js` を実行する（`index.html` が作り直される）。
+2. プロジェクトの設定 → マイアプリ の `firebaseConfig` を `src/config.js` に貼り（現在は共円などと同じ `asumath-games` プロジェクトの設定が入っている）、`node build.js` を実行する（`index.html` が作り直される）。
    - `databaseURL` が必須。
    - ビルドせずに試すだけなら、ゲーム内の「設定」→「Firebase」に `firebaseConfig` をそのまま貼り付けてもよい（その端末のブラウザだけに保存される）。
-3. Realtime Database のルールに、このゲーム用のパス `seventeen/rooms` を追加する（既存のルールに追記する）。
+3. Realtime Database のルールに、このゲーム用のパス `games/seventeen/rooms` を追加する（既存のルールに追記する）。
 
 ```json
 {
   "rules": {
-    "seventeen": {
-      "rooms": {
-        "$code": { ".read": true, ".write": true }
+    "games": {
+      "seventeen": {
+        "rooms": {
+          "$code": { ".read": true, ".write": true }
+        }
       }
     }
   }
@@ -35,7 +37,7 @@
 ```
 
 匿名認証（Authentication → Anonymous）を有効にしていれば自動でログインするので、`".read": "auth != null", ".write": "auth != null"` にしてもよい。
-データは `seventeen/rooms/{ルームコード}` の下にだけ書き込むので、同じプロジェクトの他のアプリのデータには触れない。
+データは `games/seventeen/rooms/{ルームコード}` の下にだけ書き込むので、同じプロジェクトの他のアプリのデータには触れない。
 
 ### しくみ
 

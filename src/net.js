@@ -5,7 +5,7 @@
 // ============================================================
 'use strict';
 const FB_VER = '10.12.2';
-const FB_ROOT = 'seventeen/rooms/';
+const FB_ROOT = 'games/seventeen/rooms/';
 
 function loadScript(src) {
   return new Promise((res, rej) => {
